@@ -22,7 +22,7 @@ const WRONG_DEFINITION_STRATEGY: 'current' | 'linguist' | 'user_preference' = 'l
 
 // Word length thresholds
 // Note: All filters have min: 0 to allow any word up to the max length
-const WORD_LENGTH_THRESHOLDS = {
+export const WORD_LENGTH_THRESHOLDS = {
   short: { min: 0, max: 7 },
   medium: { min: 0, max: 14 },
   long: { min: 0, max: 42 },

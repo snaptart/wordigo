@@ -1,0 +1,307 @@
+/**
+ * Question bank curation rules
+ *
+ * Decides which dictionary senses are worth asking about, and which
+ * definitions are fair to offer as wrong answers. These are pure functions so
+ * the rules can be read, tested and tuned in one place.
+ *
+ * Bump CURATION_RULES_VERSION when a rule changes; each stored question
+ * records the version it was generated under.
+ */
+
+export const CURATION_RULES_VERSION = 1;
+
+export const MIN_HEADWORD_LENGTH = 3;
+export const MAX_HEADWORD_LENGTH = 15;
+export const MIN_DEFINITION_LENGTH = 12;
+export const MAX_DEFINITION_LENGTH = 160;
+
+/** What the rules need to know about a sense to judge it as a question. */
+export interface HeadwordCandidate {
+  lemma: string;
+  /** WordNet records a capitalised form (proper nouns, abbreviations) */
+  isCased: boolean;
+  /** 1 = the word's main sense for its part of speech */
+  senseNumber: number | null;
+  /** Difficulty band 1-5, if the sense has been scored */
+  band: number | null;
+  definition: string;
+}
+
+const SINGLE_LOWERCASE_WORD = /^[a-z]+$/;
+
+// Words too common to count as a clue when they also appear inside a headword
+const STOPWORDS = new Set([
+  'the', 'and', 'for', 'are', 'was', 'were', 'not', 'but', 'has', 'had', 'have', 'having',
+  'with', 'without', 'that', 'this', 'these', 'those', 'from', 'into', 'onto', 'upon', 'over',
+  'under', 'than', 'then', 'them', 'they', 'their', 'there', 'its', 'his', 'her', 'who', 'whom',
+  'whose', 'which', 'what', 'when', 'where', 'while', 'being', 'been', 'can', 'may', 'will',
+  'one', 'ones', 'any', 'all', 'some', 'such', 'other', 'another', 'each', 'both', 'more', 'most',
+  'out', 'off', 'per', 'via', 'use', 'used', 'very', 'also', 'only', 'you', 'your', 'our',
+  'esp', 'etc', 'usu', 'two', 'about', 'after', 'before', 'between', 'through', 'during',
+  'does', 'did', 'done', 'able', 'own', 'way', 'kind', 'sort', 'type', 'form', 'part',
+]);
+
+// Longest first, so "ations" is tried before "s"
+const SUFFIXES = [
+  'ations', 'ation', 'ingly', 'iness', 'ness', 'ment', 'able', 'ible', 'ally', 'ious',
+  'ing', 'ies', 'ied', 'ely', 'ion', 'ous', 'ive', 'ity', 'ful', 'est',
+  'ed', 'es', 'ly', 'er', 'al', 'ic', 's', 'y', 'e',
+];
+
+/** Crude stem: drop one common ending, keeping at least three letters. */
+export function stem(word: string): string {
+  for (const suffix of SUFFIXES) {
+    if (word.length - suffix.length >= 3 && word.endsWith(suffix)) {
+      return word.slice(0, -suffix.length);
+    }
+  }
+  return word;
+}
+
+function sharedPrefixLength(a: string, b: string): number {
+  const max = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < max && a[i] === b[i]) i++;
+  return i;
+}
+
+/**
+ * Does the definition hand the player the word?
+ *
+ * True when the definition contains the word itself or a close relative of
+ * it: "uncontrollably : in an uncontrolled manner", "boyish : befitting a
+ * young boy", "reappearance : the event of something appearing again".
+ */
+export function definitionGivesAwayWord(lemma: string, definition: string): boolean {
+  const word = lemma.toLowerCase();
+  const tokens = definition.toLowerCase().match(/[a-z]+/g) || [];
+
+  for (const token of tokens) {
+    if (token.length < 3 || STOPWORDS.has(token)) continue;
+
+    if (token === word) return true;
+
+    // Same beginning: uncontrollably / uncontrolled, sufferer / suffering
+    const shared = sharedPrefixLength(word, token);
+    if (shared >= 5 && shared >= 0.6 * Math.min(word.length, token.length)) return true;
+
+    // The clue word sits inside the headword: reappearance / appearing, boyish / boy
+    const tokenStem = stem(token);
+    const longEnough = tokenStem.length >= 5
+      || (tokenStem.length >= 4 && tokenStem.length >= 0.4 * word.length)
+      || (tokenStem.length >= 3 && tokenStem.length >= 0.5 * word.length);
+    if (longEnough && word.includes(tokenStem)) return true;
+  }
+
+  return false;
+}
+
+const OFFENSIVE_MARKER = new RegExp(
+  '\\((?:[^)]*\\b(?:offensive|vulgar|obscene|slur|derogatory|disparaging|taboo)\\b[^)]*)\\)'
+  + '|\\b(?:ethnic slur|offensive (?:name|term|word)s?|vulgar (?:term|slang|word)s?|obscene (?:term|word)s?'
+  + '|derogatory (?:term|name|word)s?|terms? of (?:abuse|contempt|disparagement))\\b',
+  'i'
+);
+
+/** Definitions WordNet flags as slurs or vulgar terms. Never shown, as a question or a wrong answer. */
+export function isOffensiveDefinition(definition: string): boolean {
+  return OFFENSIVE_MARKER.test(definition);
+}
+
+// "type genus of the Nyssaceae", "any of various plants of the genus Zinnia"
+const TAXONOMIC_MARKER = new RegExp(
+  '^(?:type genus|(?:(?:a|an|the|any|large|small|one) )?(?:genus|family|order|class|phylum|subfamily|suborder|subclass|division|tribe) of)\\b'
+  + '|\\b(?:genus|genera|family|order|class|phylum|subfamily|suborder) [A-Z][a-z]+',
+);
+
+// "of or relating to arthralgia", "in a blessed manner": the definition is the word again
+const CIRCULAR_MARKER = new RegExp(
+  '^(?:of|relating|pertaining) (?:or (?:relating|pertaining) )?to\\b'
+  + '|^in an? [a-z-]+ (?:manner|way|fashion)$'
+  + '|^(?:an? )?(?:variant|alternative|plural|past tense|past participle|present participle|comparative|superlative) (?:of|name|term|spelling|form)\\b',
+  'i'
+);
+
+// "reconnaissance (by shortening)"
+const ABBREVIATION_MARKER = /\((?:by shortening|abbreviation|acronym)[^)]*\)|\b(?:abbreviation|acronym|shortened form) (?:of|for)\b/i;
+
+// "(`rattled' is an informal term)": a usage note that quotes words rather than defining one
+const USAGE_NOTE_MARKER = /`[a-z -]+'/i;
+
+/**
+ * Why a sense should not be a question, or null if it is fit to ask.
+ * The reason strings are used to report how many senses each rule removes.
+ */
+export function headwordRejection(candidate: HeadwordCandidate): string | null {
+  const { lemma, definition } = candidate;
+
+  if (!SINGLE_LOWERCASE_WORD.test(lemma)) return 'not a single lowercase word';
+  if (candidate.isCased) return 'proper noun or abbreviation';
+  if (lemma.length < MIN_HEADWORD_LENGTH || lemma.length > MAX_HEADWORD_LENGTH) return 'word too short or too long';
+  if (candidate.senseNumber !== 1) return 'not the main sense of the word';
+  if (!candidate.band || candidate.band < 1 || candidate.band > 5) return 'no difficulty band';
+  if (definition.length < MIN_DEFINITION_LENGTH || definition.length > MAX_DEFINITION_LENGTH) return 'definition too short or too long';
+  if (isOffensiveDefinition(definition)) return 'offensive or vulgar';
+  if (TAXONOMIC_MARKER.test(definition)) return 'taxonomic entry';
+  if (ABBREVIATION_MARKER.test(definition)) return 'abbreviation';
+  if (CIRCULAR_MARKER.test(definition)) return 'circular definition';
+  if (USAGE_NOTE_MARKER.test(definition)) return 'usage note';
+  if (definitionGivesAwayWord(lemma, definition)) return 'definition gives the word away';
+
+  return null;
+}
+
+/**
+ * Can this definition be offered as a wrong answer at all?
+ * (Whether it suits a particular question is decided by distractorRejection.)
+ */
+export function isUsableDistractorDefinition(definition: string): boolean {
+  return definition.length >= MIN_DEFINITION_LENGTH
+    && definition.length <= MAX_DEFINITION_LENGTH
+    && !isOffensiveDefinition(definition)
+    && !USAGE_NOTE_MARKER.test(definition)
+    // These announce what they define ("of or relating to econometrics",
+    // "small family of ferns"), so nobody would pick them for another word
+    && !CIRCULAR_MARKER.test(definition)
+    && !TAXONOMIC_MARKER.test(definition);
+}
+
+/** Adjectives come as heads ('a') and satellites ('s'); to a player they are one part of speech. */
+export function normalizePos(pos: string): string {
+  return pos === 's' ? 'a' : pos;
+}
+
+export interface DistractorCheck {
+  targetLemma: string;
+  targetPos: string;
+  targetDefinition: string;
+  candidatePos: string;
+  candidateDefinition: string;
+}
+
+/**
+ * Why a definition should not be a wrong answer for this question, or null if
+ * it is fair. A wrong answer must look like it could define the word - same
+ * part of speech - without naming the word or repeating the right answer.
+ */
+export function distractorRejection(check: DistractorCheck): string | null {
+  if (normalizePos(check.candidatePos) !== normalizePos(check.targetPos)) return 'different part of speech';
+  if (!isUsableDistractorDefinition(check.candidateDefinition)) return 'definition not usable';
+  if (check.candidateDefinition.trim().toLowerCase() === check.targetDefinition.trim().toLowerCase()) return 'same as the right answer';
+  if (definitionGivesAwayWord(check.targetLemma, check.candidateDefinition)) return 'mentions the word being asked';
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Optional collections: named people and places
+// ---------------------------------------------------------------------------
+
+/**
+ * Which pool a question belongs to. 'general' is ordinary vocabulary and is
+ * what every game uses. The others are extras a player can opt into; they are
+ * never mixed in by default.
+ */
+export type Collection = 'general' | 'people' | 'places';
+
+export const DEFAULT_COLLECTION: Collection = 'general';
+export const OPTIONAL_COLLECTIONS: Collection[] = ['people', 'places'];
+
+/** Keep only collection names that exist and are optional (input comes from the client). */
+export function sanitizeExtraCollections(value: unknown): Collection[] {
+  if (!Array.isArray(value)) return [];
+  const allowed = new Set<string>(OPTIONAL_COLLECTIONS);
+  return Array.from(new Set(
+    value.filter((name): name is Collection => typeof name === 'string' && allowed.has(name))
+  ));
+}
+
+export const MAX_PROPER_DEFINITION_LENGTH = 220;
+const MAX_PROPER_NAME_WORDS = 4;
+
+// A closing bracket with a year or century: "(1875-1937)", "(276-194 BC)", "(born in 1947)"
+const LIFE_DATES = /\([^()]*(?:\d{3,4}|\d{1,2}(?:st|nd|rd|th) century)[^()]*\)\s*$/i;
+
+// Instances of these are named, but they are not places on Earth
+const CELESTIAL_CLASSES = new Set([
+  'constellation', 'star', 'planet', 'asteroid', 'galaxy', 'comet', 'moon', 'satellite', 'nebula',
+  'binary star', 'double star', 'multiple star', 'supergiant', 'variable star', 'zodiac', 'sign of the zodiac',
+]);
+
+// Words in a name that say what kind of thing it is rather than which one
+const GENERIC_NAME_WORDS = new Set([
+  'river', 'lake', 'sea', 'ocean', 'bay', 'gulf', 'strait', 'straits', 'cape', 'mount', 'mountain', 'mountains',
+  'island', 'islands', 'isle', 'isles', 'peninsula', 'desert', 'valley', 'falls', 'canal', 'channel', 'city',
+  'republic', 'kingdom', 'state', 'states', 'province', 'county', 'national', 'park', 'north', 'south', 'east',
+  'west', 'northern', 'southern', 'eastern', 'western', 'central', 'new', 'great', 'saint', 'san', 'santa',
+  'capital', 'port', 'united', 'upper', 'lower', 'king', 'queen', 'pope', 'sir', 'lord', 'lady', 'von', 'van',
+]);
+
+export interface ProperNounCandidate {
+  /** Lexical domain of the meaning, e.g. "noun.person" */
+  lexdomainName: string;
+  /** What it is an instance of, e.g. ["composer"] */
+  classNames: string[];
+  definition: string;
+  band: number | null;
+}
+
+/**
+ * Which optional collection a named entity belongs to, or null if none.
+ *
+ * People are historical persons: WordNet gives their dates, which separates
+ * them from deities and fictional characters in the same domain.
+ */
+export function properNounCollection(candidate: ProperNounCandidate): Collection | null {
+  if (candidate.lexdomainName === 'noun.person') {
+    return LIFE_DATES.test(candidate.definition) ? 'people' : null;
+  }
+
+  if (candidate.lexdomainName === 'noun.location' || candidate.lexdomainName === 'noun.object') {
+    return candidate.classNames.some(name => CELESTIAL_CLASSES.has(name)) ? null : 'places';
+  }
+
+  return null;
+}
+
+/**
+ * Does the definition contain the distinctive part of the name?
+ * "Blue Nile : a headstream of the Nile" does; "Susquehanna River : a river
+ * in the northeastern United States" does not ("river" is generic).
+ */
+export function nameGivenAwayBy(name: string, definition: string): boolean {
+  const tokens = name.toLowerCase().match(/[a-z]+/g) || [];
+  return tokens.some(token =>
+    token.length >= 3
+    && !STOPWORDS.has(token)
+    && !GENERIC_NAME_WORDS.has(token)
+    && definitionGivesAwayWord(token, definition)
+  );
+}
+
+/** Can this name be shown as a headword? */
+export function isUsableProperName(name: string): boolean {
+  if (!/^[A-Za-z][A-Za-z .'-]*$/.test(name)) return false; // digits, accents the data lacks, odd punctuation
+  if (name.split(/\s+/).length > MAX_PROPER_NAME_WORDS) return false;
+  if (name.length <= 5 && name === name.toUpperCase()) return false; // initialisms: "CIRA"
+  return /[A-Z]/.test(name); // an actual proper noun
+}
+
+/** Is this definition fit to show for a named person or place, as the answer or a wrong answer? */
+export function isUsableProperDefinition(definition: string): boolean {
+  return definition.length >= MIN_DEFINITION_LENGTH
+    && definition.length <= MAX_PROPER_DEFINITION_LENGTH
+    && !isOffensiveDefinition(definition)
+    && !USAGE_NOTE_MARKER.test(definition);
+}
+
+/**
+ * Why a named entity should not be a question, or null if it is fit to ask.
+ * (Choosing which of its names to show is done separately: see properNouns.ts.)
+ */
+export function properNounRejection(candidate: ProperNounCandidate): string | null {
+  if (!properNounCollection(candidate)) return 'not a dated person or an earthly place';
+  if (!candidate.band || candidate.band < 1 || candidate.band > 5) return 'no difficulty band';
+  if (!isUsableProperDefinition(candidate.definition)) return 'definition not usable';
+  return null;
+}
