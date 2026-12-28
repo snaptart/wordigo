@@ -4,7 +4,7 @@
  * Handles CRUD operations for user preferences and adaptive difficulty
  */
 
-import { PrismaClient } from '@prisma/client';
+import prisma from '../utils/prisma';
 import {
   UserPreferences,
   UpdatePreferencesRequest,
@@ -13,7 +13,6 @@ import {
   DifficultyLevel
 } from '../types';
 
-const prisma = new PrismaClient();
 
 // Difficulty level to band mapping
 const DIFFICULTY_BAND_MAP: Record<DifficultyLevel, number | null> = {

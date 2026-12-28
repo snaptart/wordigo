@@ -452,6 +452,36 @@ model wordigo_history {
   @@map("wordigo_history")
 }
 
+/// One answer option (a word in one meaning), shared by every question that uses it.
+/// Created by migrations/add_question_bank.sql.
+model wordigo_question_options {
+  senseid Int  @id
+  payload Json
+}
+
+/// Questions built ahead of time by `npm run generate:questions`: a word plus a
+/// pool of fair wrong answers. Created by migrations/add_question_bank.sql.
+model wordigo_questions {
+  id                    Int      @id @default(autoincrement())
+  question_type         String   @default("definition") @db.VarChar(20)
+  collection            String   @default("general") @db.VarChar(20)
+  senseid               Int
+  variant               Int      @default(0) @db.SmallInt
+  difficulty_band       Int      @db.SmallInt
+  pos                   String   @db.VarChar(1)
+  lexdomainid           Int
+  word_length           Int      @db.SmallInt
+  distractor_sense_ids  Int[]
+  distractor_strategies String[]
+  rand_key              Float    @default(dbgenerated("random()"))
+  is_active             Boolean  @default(true)
+  rules_version         Int      @default(1) @db.SmallInt
+  created_at            DateTime @default(now()) @db.Timestamp(6)
+
+  @@unique([question_type, senseid, variant])
+  @@index([question_type, collection, difficulty_band, rand_key], map: "idx_questions_pick")
+}
+
 model words {
   wordid                           Int                  @id
   lemma                            String               @db.VarChar(80)

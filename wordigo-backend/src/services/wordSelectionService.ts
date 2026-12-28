@@ -4,15 +4,13 @@
  * Extends word selection with user preferences and filters
  */
 
-import { PrismaClient } from '@prisma/client';
+import prisma from '../utils/prisma';
 import { WordSelectionOptions, WordLengthFilter } from '../types';
 import { getUserPreferences, getAdaptiveDifficultyBand } from './userPreferencesService';
 import categoryGroupService from './categoryGroupService';
 import { GameWord, WordData, getRandomWord as getBasicRandomWord, fetchPronunciationData, getSimpleCategoryDisplayName } from './wordService';
 import { getWrongDefinitions } from './wrongDefinitionService';
 import { getLinguistWrongDefinitions } from './linguistWrongDefinitionService';
-
-const prisma = new PrismaClient();
 
 // ============================================================================
 // FEATURE FLAG: LINGUIST DIFFICULTY SYSTEM
@@ -24,22 +22,49 @@ const WRONG_DEFINITION_STRATEGY: 'current' | 'linguist' | 'user_preference' = 'l
 
 // Word length thresholds
 // Note: All filters have min: 0 to allow any word up to the max length
-const WORD_LENGTH_THRESHOLDS = {
+export const WORD_LENGTH_THRESHOLDS = {
   short: { min: 0, max: 7 },
   medium: { min: 0, max: 14 },
   long: { min: 0, max: 42 },
   all: { min: 0, max: 200 }
 };
 
+const SENSE_INCLUDE = {
+  words: true,
+  synsets: {
+    include: {
+      lexdomains: true
+    }
+  },
+  casedwords: true,
+  wordigo_difficulty_calculated: true
+} as const;
+
 /**
- * Get a random word with user preferences applied
- * This is the main entry point that should be used instead of getRandomWord
+ * Word selection settings with the user's preferences already applied.
+ *
+ * Resolving these costs several queries, so callers that need many words
+ * (a game's opening batch) resolve once and reuse the result for every word.
  */
-export async function getRandomWordWithPreferences(
+export interface ResolvedWordSelection {
+  difficultyBand?: number;
+  wordLengthFilter: WordLengthFilter;
+  allowObscureWords: boolean;
+  /** Lexical domain names the correct word must come from (empty = any) */
+  categoryPreferences?: string[];
+  /** The same categories as lexdomain ids */
+  categoryDomainIds?: number[];
+}
+
+/**
+ * Work out which filters apply to a player: explicit options win, then the
+ * user's saved preferences, then the defaults.
+ */
+export async function resolveWordSelection(
   options: WordSelectionOptions = {}
-): Promise<GameWord> {
+): Promise<ResolvedWordSelection> {
   let difficultyBand = options.difficultyBand;
-  let wordLengthFilter = options.wordLengthFilter || 'all';
+  let wordLengthFilter: WordLengthFilter = options.wordLengthFilter || 'all';
   let allowObscureWords = options.allowObscureWords ?? true;
   let categoryPreferences = options.categoryPreferences;
 
@@ -47,22 +72,12 @@ export async function getRandomWordWithPreferences(
   if (options.userId) {
     const preferences = await getUserPreferences(options.userId);
 
-    console.log(`[WordSelection] User ID: ${options.userId}`);
-    console.log(`[WordSelection] User Preferences:`, {
-      defaultDifficulty: preferences.defaultDifficulty,
-      adaptiveCurrentBand: (preferences.adaptiveDifficultyData as any)?.currentBand,
-      wordLengthFilter: preferences.wordLengthFilter,
-      allowObscureWords: preferences.allowObscureWords
-    });
-
     // Use adaptive difficulty if enabled
     if (options.useAdaptiveDifficulty || preferences.defaultDifficulty === 'adaptive') {
       difficultyBand = await getAdaptiveDifficultyBand(options.userId);
-      console.log(`[WordSelection] Using ADAPTIVE difficulty - Band: ${difficultyBand}`);
     } else if (!difficultyBand) {
       // Map difficulty level to band
       difficultyBand = mapDifficultyToband(preferences.defaultDifficulty);
-      console.log(`[WordSelection] Using FIXED difficulty (${preferences.defaultDifficulty}) - Band: ${difficultyBand}`);
     }
 
     // Apply user preferences if not explicitly overridden
@@ -82,26 +97,51 @@ export async function getRandomWordWithPreferences(
 
         if (expandedNames.length > 0) {
           categoryPreferences = expandedNames;
-          console.log(`[WordSelection] Expanded ${categoryMode} mode categories:`, categoryPreferences);
         } else {
           console.warn(`[WordSelection] No lexdomains found for group keys:`, categoryPreferences);
         }
-      } else {
-        console.log(`[WordSelection] Using advanced mode - category preferences:`, categoryPreferences);
       }
     }
-  } else {
-    console.log(`[WordSelection] No user ID provided - using defaults or options`);
-    console.log(`[WordSelection] Difficulty Band: ${difficultyBand || 'not specified'}`);
   }
 
-  // Build the word selection with filters
-  return getFilteredRandomWord(
+  // Resolve category names to lexdomain ids once, rather than once per word
+  let categoryDomainIds: number[] | undefined;
+  if (categoryPreferences && categoryPreferences.length > 0) {
+    const domains = await prisma.lexdomains.findMany({
+      where: {
+        lexdomainname: { in: categoryPreferences }
+      },
+      select: { lexdomainid: true }
+    });
+    categoryDomainIds = domains.map(d => d.lexdomainid);
+  }
+
+  return {
     difficultyBand,
     wordLengthFilter,
     allowObscureWords,
-    categoryPreferences
-  );
+    categoryPreferences,
+    categoryDomainIds
+  };
+}
+
+/**
+ * Get a random word with user preferences applied
+ * This is the main entry point that should be used instead of getRandomWord
+ */
+export async function getRandomWordWithPreferences(
+  options: WordSelectionOptions = {}
+): Promise<GameWord> {
+  return getRandomWordForSelection(await resolveWordSelection(options));
+}
+
+/**
+ * Get a random word for settings that have already been resolved
+ */
+export async function getRandomWordForSelection(
+  selection: ResolvedWordSelection
+): Promise<GameWord> {
+  return getFilteredRandomWord(selection);
 }
 
 /**
@@ -136,108 +176,101 @@ function cleanWord(word: WordData): string {
 }
 
 /**
+ * Lowest and highest sense ids. The WordNet tables never change at runtime,
+ * so this is looked up once per server instance.
+ */
+let senseIdRange: Promise<{ min: number; max: number }> | null = null;
+
+function getSenseIdRange(): Promise<{ min: number; max: number }> {
+  if (!senseIdRange) {
+    senseIdRange = prisma.senses
+      .aggregate({ _min: { senseid: true }, _max: { senseid: true } })
+      .then(result => ({
+        min: result._min.senseid ?? 1,
+        max: result._max.senseid ?? 1
+      }));
+    senseIdRange.catch(() => {
+      // Don't cache a failed lookup
+      senseIdRange = null;
+    });
+  }
+  return senseIdRange;
+}
+
+/**
+ * Pick a random sense matching the filters.
+ *
+ * Jumps to a random sense id and takes the next matching sense, wrapping round
+ * to the start if there is none after it. This is a single indexed lookup and
+ * can reach every matching sense. (The previous COUNT + OFFSET approach needed
+ * two scans per word and could only ever reach the first 10,000 matches.)
+ */
+async function pickRandomSense(whereClause: any) {
+  const { min, max } = await getSenseIdRange();
+  const pivot = min + Math.floor(Math.random() * (max - min + 1));
+
+  const atOrAfterPivot = await prisma.senses.findFirst({
+    where: { AND: [whereClause, { senseid: { gte: pivot } }] },
+    orderBy: { senseid: 'asc' },
+    include: SENSE_INCLUDE
+  });
+
+  if (atOrAfterPivot) return atOrAfterPivot;
+
+  return prisma.senses.findFirst({
+    where: { AND: [whereClause, { senseid: { lt: pivot } }] },
+    orderBy: { senseid: 'asc' },
+    include: SENSE_INCLUDE
+  });
+}
+
+/**
  * Get a random word with specific filters applied
  */
-async function getFilteredRandomWord(
-  difficultyBand?: number,
-  wordLengthFilter: WordLengthFilter = 'all',
-  allowObscureWords: boolean = true,
-  categoryPreferences?: string[]
-): Promise<GameWord> {
-  const maxAttempts = 50; // Increased to handle edge cases like long words in lower bands
+async function getFilteredRandomWord(selection: ResolvedWordSelection): Promise<GameWord> {
+  const { difficultyBand, wordLengthFilter, allowObscureWords, categoryDomainIds } = selection;
+  const maxAttempts = 50; // Handles edge cases like long words in lower bands
+
+  // Build WHERE clause for filtering
+  const whereClause: any = {};
+
+  // Apply difficulty filter using the calculated difficulty table
+  // This ensures consistency with what's displayed to users
+  if (difficultyBand) {
+    whereClause.wordigo_difficulty_calculated = {
+      difficulty_band: difficultyBand
+    };
+  }
+
+  // Apply category preferences (lexical domains)
+  if (categoryDomainIds && categoryDomainIds.length > 0) {
+    whereClause.synsets = {
+      lexdomainid: { in: categoryDomainIds }
+    };
+  }
+
+  // Apply obscure words filter (word_in_definition)
+  if (!allowObscureWords) {
+    // Exclude words that appear in their own definition (they're easier)
+    // Also could filter by tagcount (rare words have low tagcount)
+    whereClause.AND = [
+      {
+        OR: [
+          { wordigo_difficulty_calculated: { word_in_definition: false } },
+          { wordigo_difficulty_calculated: { word_in_definition: null } }
+        ]
+      }
+    ];
+  }
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    // Build WHERE clause for filtering
-    const whereClause: any = {};
+    const selectedSense = await pickRandomSense(whereClause);
 
-    // Apply difficulty filter using the calculated difficulty table
-    // This ensures consistency with what's displayed to users
-    if (difficultyBand) {
-      whereClause.wordigo_difficulty_calculated = {
-        difficulty_band: difficultyBand
-      };
-    }
-
-    // Apply word length filter
-    // Note: Word length filtering is done in application layer after fetching
-    // (See lines 173-181 below)
-
-    // Apply category preferences (lexical domains)
-    if (categoryPreferences && categoryPreferences.length > 0) {
-      // Get lexdomainids for the selected categories
-      const domains = await prisma.lexdomains.findMany({
-        where: {
-          lexdomainname: { in: categoryPreferences }
-        },
-        select: { lexdomainid: true }
-      });
-
-      const domainIds = domains.map(d => d.lexdomainid);
-      if (domainIds.length > 0) {
-        whereClause.synsets = {
-          lexdomainid: { in: domainIds }
-        };
-      }
-    }
-
-    // Apply obscure words filter (word_in_definition)
-    if (!allowObscureWords) {
-      if (!whereClause.wordigo_difficulty_calculated) {
-        whereClause.wordigo_difficulty_calculated = {};
-      }
-      // Exclude words that appear in their own definition (they're easier)
-      // Also could filter by tagcount (rare words have low tagcount)
-      whereClause.AND = [
-        ...(whereClause.AND || []),
-        {
-          OR: [
-            { wordigo_difficulty_calculated: { word_in_definition: false } },
-            { wordigo_difficulty_calculated: { word_in_definition: null } }
-          ]
-        }
-      ];
-    }
-
-    // Get matching senses count
-    const matchingSensesCount = await prisma.senses.count({ where: whereClause });
-
-    console.log(`Found ${matchingSensesCount} senses matching filters:`, {
-      difficultyBand,
-      wordLengthFilter,
-      allowObscureWords,
-      categoryPreferences
-    });
-
-    if (matchingSensesCount === 0) {
+    if (!selectedSense) {
       // No matches with current filters - fall back to basic selection
       console.warn('No words match the current filters, using basic random word');
       return getBasicRandomWord(difficultyBand);
     }
-
-    // Pick a random sense from the filtered results
-    const randomOffset = Math.floor(Math.random() * Math.min(matchingSensesCount, 10000));
-
-    const selectedSenses = await prisma.senses.findMany({
-      where: whereClause,
-      include: {
-        words: true,
-        synsets: {
-          include: {
-            lexdomains: true
-          }
-        },
-        casedwords: true,
-        wordigo_difficulty_calculated: true
-      },
-      skip: randomOffset,
-      take: 1
-    });
-
-    if (selectedSenses.length === 0) {
-      continue; // Try again
-    }
-
-    const selectedSense = selectedSenses[0];
 
     // Apply word length filter in application layer (more accurate)
     if (wordLengthFilter !== 'all') {
@@ -275,14 +308,14 @@ async function getFilteredRandomWord(
       difficulty_band: calculatedDiff?.difficulty_band ?? null,
     };
 
-    // Get wrong definitions with the same length filter applied
-    const wrongWords = await getWrongDefinitionsWithFilter(
-      correctWordData,
-      difficultyBand,
-      wordLengthFilter,
-      allowObscureWords,
-      categoryPreferences
-    );
+    const wordText = cleanWord(correctWordData);
+
+    // The wrong definitions and the headword's pronunciation don't depend on
+    // each other, so fetch them together
+    const [wrongWords, pronunciation] = await Promise.all([
+      getWrongDefinitionsWithFilter(correctWordData, selection),
+      fetchPronunciationData(wordText)
+    ]);
 
     // Random definition order (0-3, which position has the correct answer)
     const defOrder = Math.floor(Math.random() * 4);
@@ -292,10 +325,6 @@ async function getFilteredRandomWord(
     const defCharCount = correctWordData.def_num_chars || 50;
     const charBand = defCharCount < 40 ? 1 : defCharCount < 80 ? 2 : 3;
     const timer = charBand * DEF_NUM_CHAR_BAND_MULTIPLIER;
-
-    // Fetch pronunciation data for the correct word
-    const wordText = cleanWord(correctWordData);
-    const pronunciation = await fetchPronunciationData(wordText);
 
     // Build the complete game word
     return {
@@ -324,43 +353,17 @@ async function getFilteredRandomWord(
  */
 async function getWrongDefinitionsWithFilter(
   correctWordData: WordData,
-  difficultyBand?: number,
-  wordLengthFilter: WordLengthFilter = 'all',
-  allowObscureWords: boolean = true,
-  categoryPreferences?: string[]
+  selection: ResolvedWordSelection
 ): Promise<Array<WordData & { word: string; badDefinition: string; strategy: string; pronunciation?: any }>> {
+  const { difficultyBand, wordLengthFilter, allowObscureWords, categoryDomainIds } = selection;
   const wrongWords: Array<WordData & { word: string; badDefinition: string; strategy: string; pronunciation?: any }> = [];
   const excludedSynsetIds: number[] = [correctWordData.synsetid];
-  const threshold = WORD_LENGTH_THRESHOLDS[wordLengthFilter];
-
-  console.log(`[WrongDefs] Getting wrong definitions with filters:`, {
-    strategy: WRONG_DEFINITION_STRATEGY,
-    wordLengthFilter: `${wordLengthFilter} (${threshold.min}-${threshold.max} chars)`,
-    difficultyBand,
-    allowObscureWords,
-    categoryPreferences
-  });
-
-  // Build WHERE clause for category filtering
-  let categoryDomainIds: number[] | undefined;
-  if (categoryPreferences && categoryPreferences.length > 0) {
-    const domains = await prisma.lexdomains.findMany({
-      where: {
-        lexdomainname: { in: categoryPreferences }
-      },
-      select: { lexdomainid: true }
-    });
-    categoryDomainIds = domains.map(d => d.lexdomainid);
-    console.log(`[WrongDefs] Filtering to ${categoryDomainIds.length} category domains`);
-  }
 
   // Get 3 wrong definitions using the selected strategy
   let wrongDefResults: any[];
 
   if (WRONG_DEFINITION_STRATEGY === 'linguist') {
     // Use the new linguist system
-    console.log(`[WrongDefs] Using LINGUIST strategy for level ${difficultyBand}`);
-
     const linguistResults = await getLinguistWrongDefinitions(
       correctWordData,
       difficultyBand || 3,
@@ -381,8 +384,6 @@ async function getWrongDefinitionsWithFilter(
 
   } else {
     // Use the current/original system
-    console.log(`[WrongDefs] Using CURRENT strategy`);
-
     wrongDefResults = await getWrongDefinitions(correctWordData, difficultyBand, {
       wordLengthFilter,
       categoryDomainIds,
@@ -391,19 +392,20 @@ async function getWrongDefinitionsWithFilter(
   }
 
   // Convert results to the format expected by this service
-  for (const wrongDef of wrongDefResults) {
-    const wrongWord = cleanWord(wrongDef.word);
-    const pronunciation = await fetchPronunciationData(wrongWord);
+  const pronunciations = await Promise.all(
+    wrongDefResults.map(wrongDef => fetchPronunciationData(cleanWord(wrongDef.word)))
+  );
 
+  wrongDefResults.forEach((wrongDef, index) => {
     wrongWords.push({
       ...wrongDef.word,
-      word: wrongWord,
+      word: cleanWord(wrongDef.word),
       badDefinition: capitalizeFirstLetter(wrongDef.word.definition),
       strategy: wrongDef.strategy,
-      pronunciation,
+      pronunciation: pronunciations[index],
     });
     excludedSynsetIds.push(wrongDef.word.synsetid);
-  }
+  });
 
   // Fill any missing slots with random fallback words
   while (wrongWords.length < 3) {
@@ -525,6 +527,7 @@ export async function getWordPoolStatistics(
 
 export default {
   getRandomWordWithPreferences,
+  getRandomWordForSelection,
+  resolveWordSelection,
   getWordPoolStatistics
 };
-

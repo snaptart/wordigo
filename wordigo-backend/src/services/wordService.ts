@@ -5,30 +5,14 @@
  * Ported from functions.wordigo.php
  */
 
-import { PrismaClient } from '@prisma/client';
+import prisma from '../utils/prisma';
 import { getWrongDefinitions } from './wrongDefinitionService';
-import {
-  parseSyllablesFromIPA,
-  formatSyllablesForDisplay,
-  getSyllableCountAlgorithmic
-} from '../utils/pronunciationUtils';
-import {
-  syllabifyEnglishWord,
-  formatEnglishSyllables
-} from '../utils/englishSyllabifier';
+import { buildPronunciationData, PronunciationData } from '../utils/pronunciationBuilder';
 
-const prisma = new PrismaClient();
 
 // Constants from original PHP
 const TOTAL_WORDS = 147478;
 const DEF_NUM_CHAR_BAND_MULTIPLIER = 15; // Timer multiplier (15s per band)
-
-interface PronunciationData {
-  ipa: string;
-  syllables: string[];
-  syllableCount: number;
-  formattedSyllables: string;
-}
 
 interface WordData {
   wordid: number;
@@ -75,30 +59,95 @@ interface GameWord {
 export async function getSimpleCategoryDisplayName(lexdomainCategory?: string | null): Promise<string | null> {
   if (!lexdomainCategory) return null;
 
+  // Category names are static reference data and this is called for every
+  // option of every question, so look each one up once per server instance.
+  let cached = simpleCategoryCache.get(lexdomainCategory);
+  if (!cached) {
+    cached = lookupSimpleCategoryDisplayName(lexdomainCategory);
+    simpleCategoryCache.set(lexdomainCategory, cached);
+  }
+
   try {
-    // Find the lexdomain by name
-    const lexdomain = await prisma.lexdomains.findFirst({
-      where: { lexdomainname: lexdomainCategory },
-      select: { lexdomainid: true }
-    });
-
-    if (!lexdomain) return null;
-
-    // Find the category group mapping
-    const mapping = await prisma.category_group_mappings.findFirst({
-      where: { lexdomain_id: lexdomain.lexdomainid },
-      include: {
-        category_group: {
-          select: { display_name: true }
-        }
-      }
-    });
-
-    return mapping?.category_group?.display_name ?? null;
+    return await cached;
   } catch (error) {
+    // Don't cache failures - the next call should retry
+    simpleCategoryCache.delete(lexdomainCategory);
     console.error('Error fetching category group:', error);
     return null;
   }
+}
+
+const simpleCategoryCache = new Map<string, Promise<string | null>>();
+
+async function lookupSimpleCategoryDisplayName(lexdomainCategory: string): Promise<string | null> {
+  // Find the lexdomain by name
+  const lexdomain = await prisma.lexdomains.findFirst({
+    where: { lexdomainname: lexdomainCategory },
+    select: { lexdomainid: true }
+  });
+
+  if (!lexdomain) return null;
+
+  // Find the category group mapping
+  const mapping = await prisma.category_group_mappings.findFirst({
+    where: { lexdomain_id: lexdomain.lexdomainid },
+    include: {
+      category_group: {
+        select: { display_name: true }
+      }
+    }
+  });
+
+  return mapping?.category_group?.display_name ?? null;
+}
+
+const SENSE_INCLUDE = {
+  words: true,
+  synsets: {
+    include: {
+      lexdomains: true
+    }
+  },
+  casedwords: true,
+  wordigo_difficulty_calculated: true
+} as const;
+
+// How many random word ids to try per query when looking for a word in a band
+const RANDOM_WORD_SAMPLE_SIZE = 24;
+const RANDOM_WORD_MAX_QUERIES = 8;
+
+/**
+ * Pick a uniformly random word (optionally one with a sense in the given
+ * difficulty band) and return its matching senses.
+ *
+ * Samples a handful of random word ids per query and keeps the first one that
+ * matches. That is the same distribution as retrying one random id at a time,
+ * but it almost always needs a single query instead of several.
+ */
+async function pickRandomWordSenses(difficulty?: number) {
+  const bandFilter = difficulty
+    ? { wordigo_difficulty_calculated: { difficulty_band: difficulty } }
+    : {};
+
+  for (let attempt = 0; attempt < RANDOM_WORD_MAX_QUERIES; attempt++) {
+    const candidateIds = Array.from(
+      { length: RANDOM_WORD_SAMPLE_SIZE },
+      () => Math.floor(Math.random() * TOTAL_WORDS) + 1
+    );
+
+    const senses = await prisma.senses.findMany({
+      where: { ...bandFilter, wordid: { in: candidateIds } },
+      include: SENSE_INCLUDE
+    });
+
+    if (senses.length === 0) continue;
+
+    const matchedWordIds = new Set(senses.map(s => s.wordid));
+    const chosenWordId = candidateIds.find(id => matchedWordIds.has(id));
+    return senses.filter(s => s.wordid === chosenWordId);
+  }
+
+  throw new Error(`No words found for difficulty band ${difficulty ?? 'any'}`);
 }
 
 /**
@@ -109,36 +158,8 @@ export async function getSimpleCategoryDisplayName(lexdomainCategory?: string | 
  * This function is kept for backward compatibility and basic usage without user preferences.
  */
 export async function getRandomWord(difficulty?: number): Promise<GameWord> {
-  // Pick random word from total (functions.wordigo.php:33)
-  const randomWordId = Math.floor(Math.random() * TOTAL_WORDS) + 1;
-
-  // Query word with all joins (functions.wordigo.php:35-62)
-  const wordSenses = await prisma.senses.findMany({
-    where: {
-      wordid: randomWordId,
-      // Optional: filter by difficulty using calculated table
-      ...(difficulty && {
-        wordigo_difficulty_calculated: {
-          difficulty_band: difficulty
-        }
-      })
-    },
-    include: {
-      words: true,
-      synsets: {
-        include: {
-          lexdomains: true
-        }
-      },
-      casedwords: true,
-      wordigo_difficulty_calculated: true
-    }
-  });
-
-  if (wordSenses.length === 0) {
-    // Recursively try another word if no senses found
-    return getRandomWord(difficulty);
-  }
+  // Pick a random word, optionally one with a sense in the requested band
+  const wordSenses = await pickRandomWordSenses(difficulty);
 
   // Pick random definition if multiple (functions.wordigo.php:71)
   const randomIndex = Math.floor(Math.random() * wordSenses.length);
@@ -185,18 +206,19 @@ export async function getRandomWord(difficulty?: number): Promise<GameWord> {
   // If we don't have all 3 wrong definitions, fill with random fallbacks
   const wrongWords: Array<WordData & { word: string; badDefinition: string; strategy: string; pronunciation?: PronunciationData }> = [];
 
-  for (const wrongDef of wrongDefResults) {
-    const wrongWord = cleanWord(wrongDef.word);
-    const pronunciation = await fetchPronunciationData(wrongWord);
+  const wrongPronunciations = await Promise.all(
+    wrongDefResults.map(wrongDef => fetchPronunciationData(cleanWord(wrongDef.word)))
+  );
 
+  wrongDefResults.forEach((wrongDef, index) => {
     wrongWords.push({
       ...wrongDef.word,
-      word: wrongWord,
+      word: cleanWord(wrongDef.word),
       badDefinition: cleanDefinition(wrongDef.word.definition),
       strategy: wrongDef.strategy,
-      pronunciation,
+      pronunciation: wrongPronunciations[index],
     });
-  }
+  });
 
   // Fill any missing slots with random fallback words
   const excludedSynsetIds = [correctWordData.synsetid, ...wrongWords.map(w => w.synsetid)];
@@ -326,8 +348,6 @@ async function getSemanticRelatedWords(
 ): Promise<SemanticRelationship[]> {
   const excludeList = excludeSynsetIds.length > 0 ? excludeSynsetIds : [-1];
 
-  console.log(`[SemanticQuery] Getting ALL related words for synsetid=${correctWord.synsetid} (no difficulty filter)`);
-
   // This matches your original SQL query - finds ALL semantic relationships
   // regardless of difficulty band, ensuring we always get semantically-related
   // wrong definitions even if they're easier/harder than the correct word
@@ -367,12 +387,6 @@ async function getSemanticRelatedWords(
 
   const results = await prisma.$queryRawUnsafe<SemanticRelationship[]>(query, ...params);
 
-  const uniqueLinkTypes = new Set(results.map(r => r.relationship_type));
-  console.log(`[SemanticQuery] Found ${results.length} related words:`, {
-    linkTypes: Array.from(uniqueLinkTypes).join(', '),
-    sample: results.slice(0, 5).map(r => `${r.lemma}(${r.relationship_type})`)
-  });
-
   return results;
 }
 
@@ -401,8 +415,6 @@ export async function getNearSynonymWord(
   const relatedWords = await getSemanticRelatedWords(correctWord, excludeSynsetIds);
 
   if (relatedWords.length === 0) {
-    console.log(`[NearSynonym] No semantic relationships found, trying fallback strategies`);
-
     // Fallback: Try siblings (uses existing helper)
     const siblings = await getSiblingWords(correctWord, excludeSynsetIds);
     if (siblings.length > 0) {
@@ -500,8 +512,6 @@ export async function getNearSynonymWord(
       // Randomly select from candidates of this type
       const selected = candidates[Math.floor(Math.random() * candidates.length)];
 
-      console.log(`[NearSynonym] Selected ${linkType}: ${selected.lemma} (band: ${selected.difficulty_band})`);
-
       // Convert to WordData
       return {
         wordid: selected.wordid,
@@ -527,8 +537,6 @@ export async function getNearSynonymWord(
   // If no priority link types found, use any available relationship
   if (relatedWords.length > 0) {
     const selected = relatedWords[Math.floor(Math.random() * relatedWords.length)];
-
-    console.log(`[NearSynonym] Selected other: ${selected.lemma} (${selected.relationship_type}, band: ${selected.difficulty_band})`);
 
     return {
       wordid: selected.wordid,
@@ -1026,71 +1034,19 @@ function cleanWord(word: WordData): string {
  * Uses the same logic as wordLookupService
  */
 async function fetchPronunciationData(word: string): Promise<PronunciationData | undefined> {
-  // Get pronunciation data (IPA)
-  const pronunciationRecords = await prisma.wordigo_pronunciations.findMany({
-    where: { word },
-    take: 1, // Get the first pronunciation (some words have multiple)
-  });
+  const [pronunciationRecords, cmudictRecord] = await Promise.all([
+    // Get pronunciation data (IPA)
+    prisma.wordigo_pronunciations.findMany({
+      where: { word },
+      take: 1, // Get the first pronunciation (some words have multiple)
+    }),
+    // Get syllable data (CMUDict)
+    prisma.wordigo_cmudict_syllables.findFirst({
+      where: { word },
+    }),
+  ]);
 
-  // Get syllable data (CMUDict)
-  const cmudictRecord = await prisma.wordigo_cmudict_syllables.findFirst({
-    where: { word },
-  });
-
-  if (pronunciationRecords.length > 0) {
-    const ipa = pronunciationRecords[0].ipa;
-    let syllableCount = 0;
-    let syllables: string[] = [];
-    let formattedSyllables = '';
-
-    if (cmudictRecord) {
-      // Use accurate CMUDict syllable data + English syllabification
-      syllableCount = cmudictRecord.syllable_count;
-      const englishSyllables = syllabifyEnglishWord(word, syllableCount);
-      syllables = englishSyllables;
-      formattedSyllables = formatEnglishSyllables(englishSyllables);
-    } else {
-      // Fall back to IPA parsing
-      const parsed = parseSyllablesFromIPA(ipa);
-      syllableCount = parsed.syllableCount;
-      syllables = parsed.syllables;
-      formattedSyllables = formatSyllablesForDisplay(
-        parsed.syllables,
-        parsed.primaryStress,
-        parsed.secondaryStress
-      );
-    }
-
-    return {
-      ipa,
-      syllables,
-      syllableCount,
-      formattedSyllables,
-    };
-  } else if (cmudictRecord) {
-    // Have CMUDict but no IPA - generate English syllables
-    const englishSyllables = syllabifyEnglishWord(word, cmudictRecord.syllable_count);
-    return {
-      ipa: '', // No IPA available
-      syllables: englishSyllables,
-      syllableCount: cmudictRecord.syllable_count,
-      formattedSyllables: formatEnglishSyllables(englishSyllables),
-    };
-  } else {
-    // Fallback: Use algorithmic syllable counting
-    const syllableCount = getSyllableCountAlgorithmic(word);
-    if (syllableCount > 0) {
-      const englishSyllables = syllabifyEnglishWord(word, syllableCount);
-      return {
-        ipa: '',
-        syllables: englishSyllables,
-        syllableCount,
-        formattedSyllables: formatEnglishSyllables(englishSyllables),
-      };
-    }
-  }
-
-  return undefined;
+  return buildPronunciationData(word, pronunciationRecords[0]?.ipa, cmudictRecord?.syllable_count);
 }
 
 export { GameWord, WordData, fetchPronunciationData };

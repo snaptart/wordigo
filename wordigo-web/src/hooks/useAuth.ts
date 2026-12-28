@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { AUTH_EXPIRED_EVENT } from '../services/api';
 
 export type AuthState = 'login' | 'signup' | 'authenticated' | 'guest';
 
@@ -31,6 +32,19 @@ export function useAuth() {
         localStorage.removeItem('wordigo_user');
       }
     }
+  }, []);
+
+  // The API layer signals when a login can no longer be refreshed; from then
+  // on the player is a guest (stored credentials are already cleared)
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      setUser(null);
+      setAccessToken(null);
+      setAuthState('guest');
+    };
+
+    window.addEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
   }, []);
 
   const handleLoginSuccess = (userData: User, token: string) => {

@@ -33,7 +33,6 @@ function App() {
 
   // Game results
   const [gameResults, setGameResults] = useState<CompleteGameResponse | null>(null);
-  const [finalStrikes, setFinalStrikes] = useState(0);
   const [timerEnabled, setTimerEnabled] = useState(true);
 
   // Track navigation history
@@ -98,7 +97,6 @@ function App() {
     updateGameState('start');
     setGameMode(null);
     setGameResults(null);
-    setFinalStrikes(0);
   };
 
   // Handle logout
@@ -114,8 +112,11 @@ function App() {
     return <LandingPage onStart={() => {
       setShowLanding(false);
       window.history.pushState({ gameState: 'start', showLanding: false }, '', window.location.href);
-      // Automatically continue as guest after landing page
-      auth.handleContinueAsGuest();
+      // Continue as a guest after the landing page - unless the player is
+      // already logged in, in which case they stay logged in
+      if (!auth.isAuthenticated) {
+        auth.handleContinueAsGuest();
+      }
     }} />;
   }
 
@@ -207,7 +208,6 @@ function App() {
         <GameResults
           results={gameResults}
           onPlayAgain={resetGame}
-          strikes={finalStrikes}
           timerEnabled={timerEnabled}
         />
       </div>
@@ -246,7 +246,6 @@ function App() {
         <WordLookup
           onBack={() => window.history.back()}
           onMenuClick={handleMenuClick}
-          userId={auth.user?.id}
         />
 
         {/* Global Menu Overlay */}

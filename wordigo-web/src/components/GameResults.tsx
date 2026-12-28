@@ -4,21 +4,28 @@ import './GameResults.css';
 interface GameResultsProps {
   results: CompleteGameResponse;
   onPlayAgain: () => void;
-  strikes?: number;
   timerEnabled?: boolean;
 }
 
-function GameResults({ results, onPlayAgain, strikes, timerEnabled = true }: GameResultsProps) {
-  const accuracy = results.totalWords > 0
-    ? Math.round((results.correctWords / results.totalWords) * 100)
-    : 0;
+const TITLES: Record<CompleteGameResponse['reason'], string> = {
+  strikes: 'Game Over',
+  timeout: "Time's Up",
+  quit: 'Run Saved',
+  completed: 'Game Complete!',
+};
 
-  const isStrikeOut = strikes !== undefined && strikes >= 3;
+function GameResults({ results, onPlayAgain, timerEnabled = true }: GameResultsProps) {
+  // Accuracy is out of the words the player actually answered, not the words
+  // that happened to be loaded for the game
+  const answered = results.wordsCompleted;
+  const accuracy = answered > 0
+    ? Math.round((results.correctWords / answered) * 100)
+    : 0;
 
   return (
     <div className="game-results">
       <div className="results-container">
-        <h1 className="results-title">Game Complete!</h1>
+        <h1 className="results-title">{TITLES[results.reason] ?? TITLES.completed}</h1>
 
         {!timerEnabled && (
           <div className="game-mode-badge">
@@ -35,24 +42,9 @@ function GameResults({ results, onPlayAgain, strikes, timerEnabled = true }: Gam
           <div className="breakdown-item">
             <div className="breakdown-label">Words Correct</div>
             <div className="breakdown-value">
-              {results.correctWords} / {results.totalWords}
+              {results.correctWords} / {answered}
             </div>
-            <div className="breakdown-points">+{results.wordPoints} pts</div>
           </div>
-
-          {timerEnabled && (
-            <>
-              <div className="breakdown-divider"></div>
-
-              <div className="breakdown-item">
-                <div className="breakdown-label">Time Bonus</div>
-                <div className="breakdown-value">
-                  {isStrikeOut ? '3 strikes; forfeited' : `${results.timeBonus}s remaining`}
-                </div>
-                <div className="breakdown-points">+{results.timeBonus} pts</div>
-              </div>
-            </>
-          )}
 
           <div className="breakdown-divider"></div>
 
@@ -60,6 +52,17 @@ function GameResults({ results, onPlayAgain, strikes, timerEnabled = true }: Gam
             <div className="breakdown-label">Accuracy</div>
             <div className="breakdown-value">{accuracy}%</div>
           </div>
+
+          {results.totalPointsAllTime !== undefined && (
+            <>
+              <div className="breakdown-divider"></div>
+
+              <div className="breakdown-item">
+                <div className="breakdown-label">All-Time Score</div>
+                <div className="breakdown-value">{results.totalPointsAllTime}</div>
+              </div>
+            </>
+          )}
         </div>
 
         <button className="play-again-button" onClick={onPlayAgain}>

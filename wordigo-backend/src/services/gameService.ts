@@ -1,150 +1,81 @@
 /**
  * Game Service
  *
- * Manages game state, history, and answer validation
- * Ported from functions.wordigo.php
+ * Manages game state, history, and answer validation.
+ *
+ * The server is the referee: it records which words it issued for a game,
+ * decides whether an answer is right from its own record, keeps the hint
+ * count, and banks the score. The client only says which option was picked.
  */
 
-import { PrismaClient } from '@prisma/client';
+import prisma from '../utils/prisma';
 import { GameWord, getRandomWord } from './wordService';
-import { getRandomWordWithPreferences } from './wordSelectionService';
+import { resolveWordSelection, getRandomWordForSelection, WORD_LENGTH_THRESHOLDS } from './wordSelectionService';
+import { getBankQuestions, ServedQuestion } from './questionBankService';
 import { updateAdaptiveDifficulty, getUserPreferences } from './userPreferencesService';
 import { ScoringService } from './scoringService';
 
-const prisma = new PrismaClient();
-
-interface CreateHistoryParams {
-  correctSenseId: number;
-  wrongSenseId: number; // Keep for backward compatibility
-  wrongSenseIds: number[]; // Array of 3 wrong sense IDs
-  defOrder: number;
-  timer: number;
-  userId?: number;
-  sessionId: string;
-}
-
-interface AnswerResult {
-  correct: boolean;
-  strikes: number;
-  gameOver: boolean;
-}
+const MAX_STRIKES = 3;
+const MAX_HINTS = 3;
+const MAX_BATCH_SIZE = 20;
+const CORRECT_RESULT = 4; // wordigo_result: 4 = correct, 1-3 = the strike number
+const WORD_BUILD_CONCURRENCY = 10;
 
 /**
- * Create a new game history record
- * Replicates insert_history() from functions.wordigo.php:118-155
+ * An error the client caused or can act on. Controllers send `status` as the
+ * HTTP status and `message` as the error text.
  */
-export async function createHistory(params: CreateHistoryParams): Promise<number> {
-  const history = await prisma.wordigo_history.create({
-    data: {
-      senseid: params.correctSenseId,
-      senseidFalse: params.wrongSenseId,
-      wrongSenseIds: params.wrongSenseIds,
-      defOrder: params.defOrder,
-      userID: params.userId,
-      phpSessionID: params.sessionId,
-      wordigoTts: params.timer,
-      hpFlag: 0,
-    },
-  });
+export class GameError extends Error {
+  status: number;
 
-  return history.wordigoHistoryID;
-}
-
-/**
- * Update game history with game ID
- * Replicates update_history_game_id() from functions.wordigo.php:219-234
- */
-export async function updateHistoryGameId(
-  gameId: number,
-  historyId: number
-): Promise<void> {
-  await prisma.wordigo_history.update({
-    where: { wordigoHistoryID: historyId },
-    data: { wordigoGameID: gameId },
-  });
-}
-
-/**
- * Get number of strikes for a game
- * Replicates get_game_num_strikes() from functions.wordigo.php:205-217
- */
-export async function getGameStrikes(gameId: number): Promise<number> {
-  const result = await prisma.wordigo_history.aggregate({
-    where: {
-      wordigoGameID: gameId,
-      wordigoResult: { lt: 4 }, // Less than 4 = incorrect answers
-    },
-    _max: {
-      wordigoResult: true,
-    },
-  });
-
-  return result._max.wordigoResult || 0;
-}
-
-/**
- * Validate answer and update history
- * Replicates update_history() from functions.wordigo.php:163-203
- */
-export async function validateAnswer(
-  historyId: number,
-  gameId: number,
-  selectedSenseId: number,
-  correctSenseId: number,
-  timeAnswerSubmitted: number
-): Promise<AnswerResult> {
-  // Check if answer is correct (functions.wordigo.php:177)
-  const isCorrect = selectedSenseId === correctSenseId;
-
-  // Get current strikes for the game
-  const currentStrikes = await getGameStrikes(gameId);
-
-  let wordigoResult: number;
-
-  if (isCorrect) {
-    // Correct answer (functions.wordigo.php:179)
-    wordigoResult = 4;
-  } else {
-    // Wrong answer - increment strikes (functions.wordigo.php:184-186)
-    wordigoResult = currentStrikes + 1;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'GameError';
+    this.status = status;
   }
-
-  // Update history record (functions.wordigo.php:190-199)
-  await prisma.wordigo_history.update({
-    where: { wordigoHistoryID: historyId },
-    data: {
-      senseidSelected: selectedSenseId,
-      wordigoTas: timeAnswerSubmitted,
-      wordigoResult,
-    },
-  });
-
-  const strikes = isCorrect ? currentStrikes : wordigoResult;
-  const gameOver = strikes >= 3;
-
-  return {
-    correct: isCorrect,
-    strikes,
-    gameOver,
-  };
 }
 
 /**
- * Get user's game history
- * Replicates get_wordigo_history() from functions.wordigo.php:361-413
+ * Who is making a request: a logged-in user (from their access token) and/or
+ * the anonymous session id the browser generated.
+ */
+export interface GameCaller {
+  userId?: number;
+  sessionId?: string;
+}
+
+/**
+ * A game belongs to the account that started it, or - for guests - to the
+ * browser session that started it.
+ */
+function assertGameAccess(
+  game: { userID: number | null; phpSessionID: string | null },
+  caller: GameCaller
+): void {
+  const allowed = game.userID
+    ? caller.userId === game.userID
+    : !!caller.sessionId && caller.sessionId === game.phpSessionID;
+
+  if (!allowed) {
+    throw new GameError(403, 'This game belongs to someone else');
+  }
+}
+
+/**
+ * Get user's game history (word-level)
  */
 export async function getGameHistory(
-  userId?: number,
+  userId: number,
   page: number = 1,
   limit: number = 20
 ) {
   const skip = (page - 1) * limit;
 
-  // Build where clause
-  const where = userId ? { userID: userId } : {};
-
   const history = await prisma.wordigo_history.findMany({
-    where,
+    where: {
+      userID: userId,
+      senseidSelected: { not: null }, // only words the player actually answered
+    },
     skip,
     take: limit,
     orderBy: { createTs: 'desc' },
@@ -191,16 +122,14 @@ export async function getGameHistory(
  * Optimized for game history page display
  */
 export async function getDetailedGameHistory(
-  userId?: number,
+  userId: number,
   page: number = 1,
   limit: number = 20
 ) {
   const skip = (page - 1) * limit;
 
-  // Build where clause - only get completed games
-  const where = userId
-    ? { userID: userId, gameStatus: { in: ['completed', 'failed'] } }
-    : { gameStatus: { in: ['completed', 'failed'] } };
+  // Only finished games that were actually played
+  const where = { userID: userId, gameStatus: { in: ['completed', 'failed'] } };
 
   // Get games with pagination
   const games = await prisma.wordigo_games.findMany({
@@ -217,7 +146,7 @@ export async function getDetailedGameHistory(
   const gamesWithHistory = await Promise.all(
     games.map(async (game) => {
       const wordHistory = await prisma.wordigo_history.findMany({
-        where: { wordigoGameID: game.id },
+        where: { wordigoGameID: game.id, senseidSelected: { not: null } },
         orderBy: { defOrder: 'asc' },
         include: {
           correctSense: {
@@ -303,7 +232,7 @@ export async function getDetailedGameHistory(
               word: word.selectedSense?.words.lemma || 'Unknown',
               definition: word.selectedSense?.synsets.definition || 'Unknown',
             } : null,
-            isCorrect: word.wordigoResult === 4,
+            isCorrect: word.wordigoResult === CORRECT_RESULT,
             selectionStrategy,
             timeToAnswer: word.wordigoTas,
             createdAt: word.createTs,
@@ -350,15 +279,16 @@ export async function getDetailedGameHistory(
 /**
  * Get game statistics for a user
  */
-export async function getGameStats(userId?: number) {
-  const where = userId ? { userID: userId } : {};
+export async function getGameStats(userId: number) {
+  // Only words the player actually answered
+  const where = { userID: userId, senseidSelected: { not: null } };
 
   const [totalGames, correctAnswers] = await Promise.all([
     prisma.wordigo_history.count({ where }),
     prisma.wordigo_history.count({
       where: {
         ...where,
-        wordigoResult: 4, // 4 = correct
+        wordigoResult: CORRECT_RESULT,
       },
     }),
   ]);
@@ -376,7 +306,7 @@ export async function getGameStats(userId?: number) {
   let currentStreak = 0;
 
   for (const record of history) {
-    if (record.wordigoResult === 4) {
+    if (record.wordigoResult === CORRECT_RESULT) {
       currentStreak++;
       longestStreak = Math.max(longestStreak, currentStreak);
     } else {
@@ -406,18 +336,140 @@ export async function getGameStats(userId?: number) {
 }
 
 /**
- * NEW GAME FORMAT FUNCTIONS
+ * WORD ISSUING
  */
 
-interface PreloadedWord extends GameWord {
-  historyId?: number; // Optional since it's set when word is displayed, not when fetched
+/** A question that can be issued to a player, whichever way it was made. */
+type PlayableWord = GameWord | ServedQuestion;
+
+type PreloadedWord = PlayableWord & {
+  historyId: number;
+};
+
+const DEFAULT_BAND = 3; // medium
+
+/**
+ * Get `count` questions for a player, skipping any sense in `excludeSenseIds`.
+ *
+ * Questions come from the question bank when it has them: one query, already
+ * curated. Anything the bank cannot supply (it has not been generated yet, or
+ * the player's filters leave too few) is built live from the dictionary.
+ */
+async function generateWords(
+  count: number,
+  userId: number | null,
+  presetBand: number | null,
+  excludeSenseIds: Iterable<number> = [],
+  extraCollections: string[] = []
+): Promise<PlayableWord[]> {
+  // Logged-in players get their saved preferences; resolve them once for the whole batch
+  const selection = userId ? await resolveWordSelection({ userId }) : null;
+
+  const words: PlayableWord[] = [];
+  const used = new Set<number>(excludeSenseIds);
+
+  const banked = await getBankQuestions({
+    band: selection?.difficultyBand ?? presetBand ?? DEFAULT_BAND,
+    count,
+    excludeSenseIds: Array.from(used),
+    // Names of people and places, only if the player asked for them. They
+    // exist only in the bank; live generation is always ordinary vocabulary.
+    extraCollections,
+    lexdomainIds: selection?.categoryDomainIds,
+    maxWordLength: selection && selection.wordLengthFilter !== 'all'
+      ? WORD_LENGTH_THRESHOLDS[selection.wordLengthFilter].max
+      : undefined,
+  });
+
+  for (const question of banked) {
+    used.add(question.correctWord.senseid);
+    words.push(question);
+  }
+
+  // Build the rest live. Questions are built concurrently: each one needs
+  // several database round trips, and building them one after another was
+  // what made starting a game take many seconds.
+  const buildOne = (): Promise<GameWord> =>
+    selection ? getRandomWordForSelection(selection) : getRandomWord(presetBand || undefined);
+
+  let attemptsLeft = (count - words.length) * 4; // bounded, so a bad filter can't loop forever
+  let lastError: unknown;
+
+  while (words.length < count && attemptsLeft > 0) {
+    const batch = Math.min(count - words.length, WORD_BUILD_CONCURRENCY, attemptsLeft);
+    attemptsLeft -= batch;
+
+    const results = await Promise.allSettled(Array.from({ length: batch }, buildOne));
+
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        lastError = result.reason;
+        continue;
+      }
+
+      const senseId = result.value.correctWord.senseid;
+      if (used.has(senseId)) continue; // no repeats within a game
+
+      used.add(senseId);
+      words.push(result.value);
+    }
+  }
+
+  if (words.length === 0) {
+    throw lastError instanceof Error ? lastError : new Error('Could not load any words');
+  }
+
+  return words;
 }
+
+/**
+ * Record the questions being sent to the player.
+ *
+ * Each question gets its history row now, before the player sees it. That row
+ * is the server's own record of the right answer and the options offered, and
+ * it is what an answer is later checked against.
+ */
+async function issueWords(
+  game: { id: number; userID: number | null; phpSessionID: string | null; timeLimit: number },
+  words: PlayableWord[]
+): Promise<PreloadedWord[]> {
+  if (words.length === 0) return [];
+
+  const rows = await prisma.wordigo_history.createManyAndReturn({
+    data: words.map(word => ({
+      wordigoGameID: game.id,
+      senseid: word.correctWord.senseid,
+      senseidFalse: word.wrongWords[0].senseid, // Keep for backward compatibility
+      wrongSenseIds: word.wrongWords.map(w => w.senseid),
+      defOrder: word.defOrder,
+      userID: game.userID,
+      phpSessionID: game.phpSessionID,
+      wordigoTts: game.timeLimit,
+      hpFlag: 0,
+    })),
+    select: { wordigoHistoryID: true, senseid: true },
+  });
+
+  // Senses are unique within a batch, so they identify the row
+  const historyIdBySense = new Map(rows.map(row => [row.senseid, row.wordigoHistoryID]));
+
+  return words.map(word => ({
+    ...word,
+    historyId: historyIdBySense.get(word.correctWord.senseid)!,
+  }));
+}
+
+/**
+ * GAME LIFECYCLE
+ */
 
 interface StartGameParams {
   difficulty: string;
   userId?: number;
   sessionId: string;
   timerEnabled?: boolean;
+  /** Optional question collections the player switched on ('people', 'places') */
+  extraCollections?: string[];
 }
 
 interface StartGameResult {
@@ -426,6 +478,7 @@ interface StartGameResult {
   totalWords: number;
   timeLimit: number;
   timerEnabled: boolean;
+  hintsRemaining: number;
   words: PreloadedWord[];
 }
 
@@ -439,123 +492,72 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
   });
 
   if (!preset) {
-    throw new Error(`Invalid difficulty: ${params.difficulty}`);
+    throw new GameError(400, `Invalid difficulty: ${params.difficulty}`);
   }
 
   // Default to timer enabled if not specified
   const timerEnabled = params.timerEnabled !== undefined ? params.timerEnabled : true;
 
-  // Verify user exists if userId is provided
-  if (params.userId) {
+  // The user id comes from a verified token, but the account may have been deleted since
+  let userId: number | null = params.userId ?? null;
+  if (userId) {
     const userExists = await prisma.users.findUnique({
-      where: { id: params.userId },
+      where: { id: userId },
       select: { id: true }
     });
 
     if (!userExists) {
-      console.warn(`User ID ${params.userId} not found, creating game without user association`);
-      params.userId = undefined; // Clear userId to allow game creation
+      console.warn(`User ID ${userId} not found, creating game without user association`);
+      userId = null;
     }
   }
 
-  // Create game record
-  const game = await prisma.wordigo_games.create({
-    data: {
-      userID: params.userId,
-      phpSessionID: params.sessionId,
-      difficulty: params.difficulty,
-      totalWords: preset.wordCount,
-      timeLimit: preset.timeLimit,
-      timerEnabled,
-      wordsCompleted: 0,
-      correctWords: 0,
-      gameStatus: 'in_progress',
-    },
-  });
+  // Create the game record and build its questions at the same time
+  const [game, words] = await Promise.all([
+    prisma.wordigo_games.create({
+      data: {
+        userID: userId,
+        phpSessionID: params.sessionId,
+        difficulty: params.difficulty,
+        totalWords: preset.wordCount,
+        timeLimit: preset.timeLimit,
+        timerEnabled,
+        wordsCompleted: 0,
+        correctWords: 0,
+        gameStatus: 'in_progress',
+        // Hints are for logged-in players; guests play without them
+        hints_remaining: userId ? MAX_HINTS : 0,
+      },
+    }),
+    // Don't let a word failure reject before the game row exists; handle it below
+    generateWords(preset.wordCount, userId, preset.difficultyBand, [], params.extraCollections).catch((error: unknown) => error as Error),
+  ]);
 
-  // Preload all words for the game
-  const words: PreloadedWord[] = [];
+  if (words instanceof Error) {
+    await prisma.wordigo_games.update({
+      where: { id: game.id },
+      data: { gameStatus: 'abandoned', completedAt: new Date() },
+    });
+    throw words;
+  }
 
-  console.log(`[GameService] Starting game for user ${params.userId || 'anonymous'}`);
-  console.log(`[GameService] Difficulty preset: ${params.difficulty}`);
-  console.log(`[GameService] Word count: ${preset.wordCount}`);
+  const issuedWords = await issueWords(game, words);
 
-  for (let i = 0; i < preset.wordCount; i++) {
-    console.log(`\n[GameService] ===== Loading word ${i + 1}/${preset.wordCount} =====`);
-
-    // Get random word with user preferences if userId is provided
-    const gameWord = params.userId
-      ? await getRandomWordWithPreferences({
-          userId: params.userId
-          // Let user preferences determine difficulty (including adaptive if set)
-        })
-      : await getRandomWord(preset.difficultyBand || undefined);
-
-    console.log(`[GameService] Correct word: ${gameWord.correctWord.word} (Band: ${gameWord.correctWord.difficulty_band})`);
-    console.log(`[GameService] Wrong words:`, gameWord.wrongWords.map(w => `${w.word} (Band: ${w.difficulty_band})`));
-
-    // Note: History record will be created when word is displayed to user
-    // No longer pre-creating history records for unplayed words
-    words.push({
-      ...gameWord,
-      historyId: undefined, // Will be set when word is displayed
+  if (issuedWords.length !== preset.wordCount) {
+    await prisma.wordigo_games.update({
+      where: { id: game.id },
+      data: { totalWords: issuedWords.length },
     });
   }
 
   return {
     gameId: game.id,
     difficulty: params.difficulty,
-    totalWords: preset.wordCount,
+    totalWords: issuedWords.length,
     timeLimit: preset.timeLimit,
     timerEnabled,
-    words,
-  };
-}
-
-interface CreateWordHistoryParams {
-  gameId: number;
-  correctSenseId: number;
-  wrongSenseIds: number[];
-  defOrder: number;
-  timeLimit: number;
-}
-
-interface CreateWordHistoryResult {
-  historyId: number;
-}
-
-/**
- * Create history record when word is displayed to user
- */
-export async function createWordHistory(params: CreateWordHistoryParams): Promise<CreateWordHistoryResult> {
-  const { gameId, correctSenseId, wrongSenseIds, defOrder, timeLimit } = params;
-
-  // Get game to retrieve userId and sessionId
-  const game = await prisma.wordigo_games.findUnique({
-    where: { id: gameId },
-  });
-
-  if (!game) {
-    throw new Error('Game not found');
-  }
-
-  // Create history record
-  const history = await prisma.wordigo_history.create({
-    data: {
-      wordigoGameID: gameId,
-      senseid: correctSenseId,
-      senseidFalse: wrongSenseIds[0], // Keep for backward compatibility
-      wrongSenseIds: wrongSenseIds,
-      defOrder: defOrder,
-      userID: game.userID,
-      phpSessionID: game.phpSessionID,
-      wordigoTts: timeLimit,
-      hpFlag: 0,
-    },
-  });
-
-  return {
-    historyId: history.wordigoHistoryID,
+    hintsRemaining: game.hints_remaining,
+    words: issuedWords,
   };
 }
 
@@ -563,7 +565,6 @@ interface SubmitWordAnswerParams {
   gameId: number;
   historyId: number;
   selectedSenseId: number;
-  correctSenseId: number;
   hintsUsed?: number;    // Number of winnow clicks used (default: 0)
   divulged?: boolean;    // Whether divulge was clicked (default: false)
 }
@@ -576,16 +577,20 @@ interface SubmitWordAnswerResult {
   pointsEarned: number;       // Points earned for this word
   hintsRemaining: number;     // Updated hint count after this answer
   sessionScore: number;       // Running total score for the game
+  gameResults?: CompleteGameResult; // Present when this answer ended the game
 }
 
 /**
- * Submit answer for a single word in the new game format
+ * Submit answer for a single word.
+ *
+ * Whether the answer is right is decided here, from the history row created
+ * when the word was issued - never from anything the client claims.
  */
-export async function submitWordAnswer(params: SubmitWordAnswerParams): Promise<SubmitWordAnswerResult> {
-  const { gameId, historyId, selectedSenseId, correctSenseId, hintsUsed = 0, divulged = false } = params;
-
-  // Check if answer is correct
-  const isCorrect = selectedSenseId === correctSenseId;
+export async function submitWordAnswer(
+  params: SubmitWordAnswerParams,
+  caller: GameCaller
+): Promise<SubmitWordAnswerResult> {
+  const { gameId, historyId, selectedSenseId, divulged = false } = params;
 
   // Get current game state
   const game = await prisma.wordigo_games.findUnique({
@@ -593,33 +598,16 @@ export async function submitWordAnswer(params: SubmitWordAnswerParams): Promise<
   });
 
   if (!game) {
-    throw new Error('Game not found');
+    throw new GameError(404, 'Game not found');
   }
 
-  // Determine if this is a guest user
-  const isGuest = !game.userID;
+  assertGameAccess(game, caller);
 
-  // Get current strikes (count incorrect answers)
-  const incorrectAnswers = await prisma.wordigo_history.count({
-    where: {
-      wordigoGameID: gameId,
-      wordigoResult: {
-        not: 4,
-        gte: 1,
-      },
-    },
-  });
-
-  const currentStrikes = incorrectAnswers;
-  let wordigoResult: number;
-
-  if (isCorrect) {
-    wordigoResult = 4; // Correct
-  } else {
-    wordigoResult = currentStrikes + 1; // Increment strike number
+  if (game.gameStatus !== 'in_progress') {
+    throw new GameError(409, 'This game is already finished');
   }
 
-  // Get the history record to calculate scoring and time spent
+  // The server's record of the question
   const historyRecord = await prisma.wordigo_history.findUnique({
     where: { wordigoHistoryID: historyId },
     include: {
@@ -632,11 +620,68 @@ export async function submitWordAnswer(params: SubmitWordAnswerParams): Promise<
     }
   });
 
+  if (!historyRecord || historyRecord.wordigoGameID !== gameId) {
+    throw new GameError(404, 'That word is not part of this game');
+  }
+
+  // The answer must be one of the four options that were offered
+  const wrongSenseIds = Array.isArray(historyRecord.wrongSenseIds)
+    ? (historyRecord.wrongSenseIds as number[])
+    : [historyRecord.senseidFalse];
+
+  if (selectedSenseId !== historyRecord.senseid && !wrongSenseIds.includes(selectedSenseId)) {
+    throw new GameError(400, 'That definition was not one of the options');
+  }
+
+  // Record the selection, but only if the word has not been answered yet.
+  // Doing this as one conditional update means a repeated or simultaneous
+  // submit cannot score the same word twice.
+  const claimed = await prisma.wordigo_history.updateMany({
+    where: {
+      wordigoHistoryID: historyId,
+      wordigoGameID: gameId,
+      senseidSelected: null,
+    },
+    data: { senseidSelected: selectedSenseId },
+  });
+
+  if (claimed.count === 0) {
+    throw new GameError(409, 'That word has already been answered');
+  }
+
+  const isCorrect = selectedSenseId === historyRecord.senseid;
+  const isGuest = !game.userID;
+
+  // Strikes so far (wrong answers already recorded for this game)
+  const currentStrikes = await prisma.wordigo_history.count({
+    where: {
+      wordigoGameID: gameId,
+      wordigoResult: {
+        not: CORRECT_RESULT,
+        gte: 1,
+      },
+    },
+  });
+
+  const newStrikes = isCorrect ? currentStrikes : Math.min(currentStrikes + 1, MAX_STRIKES);
+  const wordigoResult = isCorrect ? CORRECT_RESULT : newStrikes;
+
+  // Hints: the player can only spend what the game has left. Guests have none.
+  const hintsAvailable = isGuest ? 0 : Math.max(0, game.hints_remaining || 0);
+  const hintsRequested = Math.max(0, Math.floor(Number(params.hintsUsed) || 0));
+  const hintsSpent = Math.min(hintsRequested, hintsAvailable);
+
+  // A correct answer earns one hint back, up to the cap
+  let newHintsRemaining = hintsAvailable - hintsSpent;
+  if (isCorrect && !isGuest) {
+    newHintsRemaining = Math.min(newHintsRemaining + 1, MAX_HINTS);
+  }
+
   // Calculate points for this word (only if correct)
   let pointsEarned = 0;
   if (isCorrect) {
     // Get word length category
-    const wordText = historyRecord?.correctSense?.words?.lemma || '';
+    const wordText = historyRecord.correctSense?.words?.lemma || '';
     const wordLengthCategory = ScoringService.getWordLengthCategory(wordText.length);
 
     // Get difficulty level
@@ -651,80 +696,47 @@ export async function submitWordAnswer(params: SubmitWordAnswerParams): Promise<
       }
     }
 
-    console.log('[SCORING] Calculation params:', {
-      wordText,
-      wordLength: wordText.length,
-      wordLengthCategory,
-      difficulty,
-      hintsUsed,
-      divulged,
-      isGuest
-    });
-
     // Calculate points using scoring service
     pointsEarned = ScoringService.calculateWordScore({
-      hintsUsed,
+      hintsUsed: hintsSpent,
       difficulty,
       wordLength: wordLengthCategory,
-      divulged,
+      divulged: !!divulged,
       isGuest,
     });
-
-    console.log('[SCORING] Points earned:', pointsEarned);
   }
 
-  // Update history record with answer and scoring data
+  // Update history record with the result and scoring data
   await prisma.wordigo_history.update({
     where: { wordigoHistoryID: historyId },
     data: {
-      senseidSelected: selectedSenseId,
       wordigoResult,
-      hints_used: hintsUsed,
+      hints_used: hintsSpent,
       points_earned: pointsEarned,
-      divulged: divulged,
+      divulged: !!divulged,
     },
   });
 
-  // Update game stats
-  const newWordsCompleted = game.wordsCompleted + 1;
-  const newCorrectWords = isCorrect ? game.correctWords + 1 : game.correctWords;
-  const newStrikes = isCorrect ? currentStrikes : wordigoResult;
-
-  // Update session score
-  const newSessionScore = (game.session_score || 0) + pointsEarned;
-
-  console.log('[SCORING] Session score update:', {
-    oldScore: game.session_score || 0,
-    pointsEarned,
-    newSessionScore
-  });
-
-  // Update hints remaining (logged-in users only)
-  // +1 hint for correct answer (max 3), no change for incorrect/guest
-  let newHintsRemaining = game.hints_remaining || 0;
-  if (isCorrect && !isGuest) {
-    newHintsRemaining = Math.min(newHintsRemaining + 1, 3);
-  }
-
-  console.log('[SCORING] Hints update:', {
-    oldHints: game.hints_remaining || 0,
-    newHintsRemaining,
-    isCorrect,
-    isGuest
-  });
-
-  await prisma.wordigo_games.update({
-    where: { id: gameId },
+  // Update game stats, but only while the game is still open. If it was
+  // finished in the meantime (the player quit), this answer does not count.
+  const gameUpdate = await prisma.wordigo_games.updateMany({
+    where: { id: gameId, gameStatus: 'in_progress' },
     data: {
-      wordsCompleted: newWordsCompleted,
-      correctWords: newCorrectWords,
-      session_score: newSessionScore,
+      wordsCompleted: { increment: 1 },
+      correctWords: { increment: isCorrect ? 1 : 0 },
+      session_score: { increment: pointsEarned },
       hints_remaining: newHintsRemaining,
     },
   });
 
+  if (gameUpdate.count === 0) {
+    throw new GameError(409, 'This game is already finished');
+  }
+
+  const newSessionScore = (game.session_score || 0) + pointsEarned;
+
   // Update adaptive difficulty if user is logged in
-  if (game.userID && historyRecord?.correctSense?.wordigo_difficulty_calculated?.difficulty_band) {
+  if (game.userID && historyRecord.correctSense?.wordigo_difficulty_calculated?.difficulty_band) {
     const timeSpent = historyRecord.wordigoTts || 30; // Default to 30 seconds
     const currentBand = historyRecord.correctSense.wordigo_difficulty_calculated.difficulty_band;
 
@@ -736,18 +748,14 @@ export async function submitWordAnswer(params: SubmitWordAnswerParams): Promise<
     }
   }
 
-  // Check if game is over due to strikes
-  const gameOver = newStrikes >= 3;
+  // Check if game is over due to strikes. The server finishes the game itself
+  // so the score is banked even if the client never asks for the results.
+  const gameOver = newStrikes >= MAX_STRIKES;
+  let gameResults: CompleteGameResult | undefined;
 
   if (gameOver) {
-    await prisma.wordigo_games.update({
-      where: { id: gameId },
-      data: {
-        gameStatus: 'failed',
-        failReason: 'strikes',
-        completedAt: new Date(),
-      },
-    });
+    await finalizeGame(gameId, 'strikes', 0);
+    gameResults = await buildGameResults(gameId);
   }
 
   return {
@@ -758,71 +766,72 @@ export async function submitWordAnswer(params: SubmitWordAnswerParams): Promise<
     pointsEarned,
     hintsRemaining: newHintsRemaining,
     sessionScore: newSessionScore,
+    gameResults,
   };
 }
+
+export type CompleteReason = 'completed' | 'timeout' | 'strikes' | 'quit';
 
 interface CompleteGameParams {
   gameId: number;
   timeRemaining: number;
-  reason?: 'completed' | 'timeout' | 'strikes';
+  reason?: CompleteReason;
 }
 
 interface CompleteGameResult {
   finalScore: number;
-  sessionScore: number;          // Session score (same as finalScore with new system)
+  sessionScore: number;          // Same as finalScore
   correctWords: number;
-  totalWords: number;
-  timeBonus: number;             // Deprecated: kept for backward compatibility
-  wordPoints: number;            // Deprecated: kept for backward compatibility
+  wordsCompleted: number;        // Words the player actually answered
+  totalWords: number;            // Words issued for the game (answered or not)
+  strikes: number;
+  reason: CompleteReason;
   totalPointsAllTime?: number;   // Only for logged-in users
 }
 
 /**
- * Complete a game and calculate final score
- * New scoring system: Uses session_score accumulated during gameplay
- * Old system (deprecated): 1 point per correct word + 1 point per second remaining
+ * Close a game and bank its score. Safe to call more than once: only the call
+ * that actually closes the game adds the score to the player's all-time total.
  */
-export async function completeGame(params: CompleteGameParams): Promise<CompleteGameResult> {
-  const { gameId, timeRemaining, reason = 'completed' } = params;
+async function finalizeGame(
+  gameId: number,
+  reason: CompleteReason,
+  timeRemaining: number
+): Promise<void> {
+  const failed = reason === 'timeout' || reason === 'strikes';
 
-  const game = await prisma.wordigo_games.findUnique({
-    where: { id: gameId },
-  });
-
-  if (!game) {
-    throw new Error('Game not found');
-  }
-
-  // Delete any unplayed word history records (where user never saw the word)
-  await prisma.wordigo_history.deleteMany({
-    where: {
-      wordigoGameID: gameId,
-      senseidSelected: null, // Word was never answered
-    },
-  });
-
-  // Use session_score as the final score (new scoring system)
-  const finalScore = game.session_score || 0;
-
-  // Deprecated scoring components (kept for backward compatibility)
-  const wordPoints = game.correctWords;
-  const timeBonus = Math.max(0, timeRemaining);
-
-  // Update game record
-  await prisma.wordigo_games.update({
-    where: { id: gameId },
+  // Close the game. Once this succeeds no further answers are accepted, so
+  // the score read below is final.
+  const closed = await prisma.wordigo_games.updateMany({
+    where: { id: gameId, gameStatus: 'in_progress' },
     data: {
-      gameStatus: reason === 'timeout' || reason === 'strikes' ? 'failed' : 'completed',
-      failReason: reason === 'timeout' ? 'timeout' : reason === 'strikes' ? 'strikes' : null,
-      finalScore,
-      timeRemaining,
+      gameStatus: failed ? 'failed' : 'completed',
+      failReason: reason === 'completed' ? null : reason,
+      timeRemaining: Math.max(0, Math.floor(Number(timeRemaining) || 0)),
       completedAt: new Date(),
     },
   });
 
+  if (closed.count === 0) {
+    return; // Already closed by an earlier call - nothing more to bank
+  }
+
+  const game = await prisma.wordigo_games.findUnique({ where: { id: gameId } });
+  if (!game) return;
+
+  const finalScore = game.session_score || 0;
+
+  await prisma.wordigo_games.update({
+    where: { id: gameId },
+    data: {
+      finalScore,
+      // A game nobody answered a word in is not worth showing in history
+      ...(game.wordsCompleted === 0 && { gameStatus: 'abandoned' }),
+    },
+  });
+
   // Update all-time score for logged-in users
-  let totalPointsAllTime: number | undefined = undefined;
-  if (game.userID) {
+  if (game.userID && finalScore > 0) {
     await prisma.users.update({
       where: { id: game.userID },
       data: {
@@ -831,8 +840,33 @@ export async function completeGame(params: CompleteGameParams): Promise<Complete
         },
       },
     });
+  }
 
-    // Fetch updated total
+  // Drop the questions that were issued but never answered
+  await prisma.wordigo_history.deleteMany({
+    where: {
+      wordigoGameID: gameId,
+      senseidSelected: null,
+    },
+  });
+}
+
+/**
+ * Read a game's results from the database
+ */
+async function buildGameResults(gameId: number): Promise<CompleteGameResult> {
+  const game = await prisma.wordigo_games.findUnique({
+    where: { id: gameId },
+  });
+
+  if (!game) {
+    throw new GameError(404, 'Game not found');
+  }
+
+  const finalScore = game.finalScore ?? game.session_score ?? 0;
+
+  let totalPointsAllTime: number | undefined = undefined;
+  if (game.userID) {
     const user = await prisma.users.findUnique({
       where: { id: game.userID },
       select: { total_points_all_time: true },
@@ -845,11 +879,40 @@ export async function completeGame(params: CompleteGameParams): Promise<Complete
     finalScore,
     sessionScore: finalScore,
     correctWords: game.correctWords,
+    wordsCompleted: game.wordsCompleted,
     totalWords: game.totalWords,
-    timeBonus,
-    wordPoints,
+    strikes: Math.min(game.wordsCompleted - game.correctWords, MAX_STRIKES),
+    reason: (game.failReason as CompleteReason) || 'completed',
     totalPointsAllTime,
   };
+}
+
+/**
+ * Complete a game and return its results.
+ *
+ * Used when the player ends a run themselves (quit, timeout, last word). A
+ * game that ended on strikes was already closed when the last answer was
+ * submitted; calling this again just returns the same results.
+ */
+export async function completeGame(
+  params: CompleteGameParams,
+  caller: GameCaller
+): Promise<CompleteGameResult> {
+  const { gameId, timeRemaining, reason = 'completed' } = params;
+
+  const game = await prisma.wordigo_games.findUnique({
+    where: { id: gameId },
+  });
+
+  if (!game) {
+    throw new GameError(404, 'Game not found');
+  }
+
+  assertGameAccess(game, caller);
+
+  await finalizeGame(gameId, reason, timeRemaining);
+
+  return buildGameResults(gameId);
 }
 
 /**
@@ -865,6 +928,8 @@ export async function getDifficultyPresets() {
 interface FetchNextBatchParams {
   gameId: number;
   batchSize?: number;
+  /** Optional question collections the player switched on ('people', 'places') */
+  extraCollections?: string[];
 }
 
 interface FetchNextBatchResult {
@@ -876,8 +941,12 @@ interface FetchNextBatchResult {
  * Fetch next batch of words for an ongoing game (for endless mode)
  * Ensures no duplicate words within the same game session
  */
-export async function fetchNextBatch(params: FetchNextBatchParams): Promise<FetchNextBatchResult> {
-  const { gameId, batchSize = 20 } = params;
+export async function fetchNextBatch(
+  params: FetchNextBatchParams,
+  caller: GameCaller
+): Promise<FetchNextBatchResult> {
+  const { gameId } = params;
+  const batchSize = Math.min(Math.max(1, Math.floor(Number(params.batchSize) || MAX_BATCH_SIZE)), MAX_BATCH_SIZE);
 
   // Get game details
   const game = await prisma.wordigo_games.findUnique({
@@ -885,16 +954,20 @@ export async function fetchNextBatch(params: FetchNextBatchParams): Promise<Fetc
   });
 
   if (!game) {
-    throw new Error('Game not found');
+    throw new GameError(404, 'Game not found');
   }
 
-  // Get all sense IDs already used in this game to avoid duplicates
+  assertGameAccess(game, caller);
+
+  if (game.gameStatus !== 'in_progress') {
+    throw new GameError(409, 'This game is already finished');
+  }
+
+  // Get all sense IDs already issued in this game to avoid duplicates
   const usedHistory = await prisma.wordigo_history.findMany({
     where: { wordigoGameID: gameId },
     select: { senseid: true },
   });
-
-  const usedSenseIds = usedHistory.map(h => h.senseid);
 
   // Get difficulty preset to maintain consistency
   const preset = await prisma.game_difficulty_presets.findUnique({
@@ -902,51 +975,29 @@ export async function fetchNextBatch(params: FetchNextBatchParams): Promise<Fetc
   });
 
   if (!preset) {
-    throw new Error(`Invalid difficulty: ${game.difficulty}`);
+    throw new GameError(400, `Invalid difficulty: ${game.difficulty}`);
   }
 
-  // Preload new batch of words
-  const words: PreloadedWord[] = [];
-  let attempts = 0;
-  const maxAttempts = batchSize * 10; // Prevent infinite loop
+  const words = await generateWords(
+    batchSize,
+    game.userID,
+    preset.difficultyBand,
+    usedHistory.map(h => h.senseid),
+    params.extraCollections
+  );
 
-  while (words.length < batchSize && attempts < maxAttempts) {
-    attempts++;
-
-    // Get random word with user preferences if userId is provided
-    const gameWord = game.userID
-      ? await getRandomWordWithPreferences({
-          userId: game.userID
-          // Let user preferences determine difficulty (including adaptive if set)
-        })
-      : await getRandomWord(preset.difficultyBand || undefined);
-
-    // Skip if we've already used this sense in this game
-    if (usedSenseIds.includes(gameWord.correctWord.senseid)) {
-      continue;
-    }
-
-    // Note: History record will be created when word is displayed to user
-    // No longer pre-creating history records for unplayed words
-    words.push({
-      ...gameWord,
-      historyId: undefined, // Will be set when word is displayed
-    });
-
-    // Add to used list
-    usedSenseIds.push(gameWord.correctWord.senseid);
-  }
+  const issuedWords = await issueWords(game, words);
 
   // Update game's total words count
   await prisma.wordigo_games.update({
     where: { id: gameId },
     data: {
-      totalWords: game.totalWords + words.length,
+      totalWords: { increment: issuedWords.length },
     },
   });
 
   return {
-    words,
-    totalFetched: words.length,
+    words: issuedWords,
+    totalFetched: issuedWords.length,
   };
 }

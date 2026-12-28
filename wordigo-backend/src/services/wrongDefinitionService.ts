@@ -65,7 +65,6 @@ export async function getWrongDefinitions(
   let nearSynonym1 = await getNearSynonymWord(correctWord, excludedSynsetIds, casedOperator, difficultyBand);
 
   if (nearSynonym1 && !passesFilters(nearSynonym1)) {
-    console.log(`[WrongDefs] Near-synonym "${nearSynonym1.lemma}" filtered out (length: ${nearSynonym1.lemma.length}, domain: ${nearSynonym1.lexdomainid})`);
     nearSynonym1 = null;
   }
 
@@ -75,7 +74,6 @@ export async function getWrongDefinitions(
       strategy: nearSynonym1.strategy || 'near_synonym'
     });
     excludedSynsetIds.push(nearSynonym1.synsetid);
-    console.log(`[WrongDefs] Strategy 1 - Found near-synonym: ${nearSynonym1.lemma} (${nearSynonym1.lemma.length} chars, domain: ${nearSynonym1.lexdomainid})`);
   } else {
     // Fallback handled below
     console.warn(`[WrongDefs] Strategy 1 - No near-synonym found, will use fallback`);
@@ -85,7 +83,6 @@ export async function getWrongDefinitions(
   let nearSynonym2 = await getNearSynonymWord(correctWord, excludedSynsetIds, casedOperator, difficultyBand);
 
   if (nearSynonym2 && !passesFilters(nearSynonym2)) {
-    console.log(`[WrongDefs] Near-synonym "${nearSynonym2.lemma}" filtered out (length: ${nearSynonym2.lemma.length}, domain: ${nearSynonym2.lexdomainid})`);
     nearSynonym2 = null;
   }
 
@@ -95,7 +92,6 @@ export async function getWrongDefinitions(
       strategy: nearSynonym2.strategy || 'near_synonym'
     });
     excludedSynsetIds.push(nearSynonym2.synsetid);
-    console.log(`[WrongDefs] Strategy 2 - Found near-synonym: ${nearSynonym2.lemma} (${nearSynonym2.lemma.length} chars, domain: ${nearSynonym2.lexdomainid})`);
   } else {
     console.warn(`[WrongDefs] Strategy 2 - No near-synonym found, will use fallback`);
   }
@@ -104,7 +100,6 @@ export async function getWrongDefinitions(
   let randomDiff = await getRandomDifferentDomain(correctWord, excludedSynsetIds, casedOperator, difficultyBand);
 
   if (randomDiff && !passesFilters(randomDiff)) {
-    console.log(`[WrongDefs] Random different domain "${randomDiff.lemma}" filtered out (length: ${randomDiff.lemma.length}, domain: ${randomDiff.lexdomainid})`);
     randomDiff = null;
   }
 
@@ -114,7 +109,6 @@ export async function getWrongDefinitions(
       strategy: randomDiff.strategy || 'random_different_domain'
     });
     excludedSynsetIds.push(randomDiff.synsetid);
-    console.log(`[WrongDefs] Strategy 3 - Found random different domain: ${randomDiff.lemma} (${randomDiff.lemma.length} chars, domain: ${randomDiff.lexdomainid})`);
   } else {
     console.warn(`[WrongDefs] Strategy 3 - No random different domain found, will use fallback`);
   }

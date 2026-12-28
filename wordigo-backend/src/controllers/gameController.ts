@@ -6,7 +6,6 @@
 
 import { Request, Response } from 'express';
 import {
-  validateAnswer,
   getGameHistory,
   getDetailedGameHistory,
   getGameStats,
@@ -15,66 +14,65 @@ import {
   completeGame,
   getDifficultyPresets,
   fetchNextBatch,
-  createWordHistory
+  GameError,
+  GameCaller,
+  CompleteReason
 } from '../services/gameService';
-import { ApiResponse, AnswerResponse } from '../types';
+import { sanitizeExtraCollections } from '../services/questionBankService';
+
+const COMPLETE_REASONS: CompleteReason[] = ['completed', 'timeout', 'strikes', 'quit'];
 
 /**
- * POST /api/game/answer
- * Submit an answer and get validation result
+ * Who is calling: the logged-in user (set by the auth middleware from a
+ * verified token) and the anonymous session id the browser sends.
+ * Neither is ever taken from a user id in the request body.
  */
-export async function submitAnswer(req: Request, res: Response) {
-  try {
-    const { historyId, gameId, selectedSenseId, timeRemaining, correctSenseId } = req.body;
+function getCaller(req: Request): GameCaller {
+  const header = req.headers['x-session-id'];
+  const headerSessionId = Array.isArray(header) ? header[0] : header;
+  const bodySessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : undefined;
 
-    // Validate required fields
-    if (!historyId || !gameId || selectedSenseId === undefined || !correctSenseId) {
-      return res.status(400).json({
-        success: false,
-        error: 'Missing required fields',
-      });
-    }
+  return {
+    userId: req.user?.userId,
+    sessionId: headerSessionId || bodySessionId,
+  };
+}
 
-    // Calculate time answer submitted (timer value when submitted)
-    const timeAnswerSubmitted = timeRemaining || 0;
-
-    // Validate answer
-    const result = await validateAnswer(
-      historyId,
-      gameId,
-      selectedSenseId,
-      correctSenseId,
-      timeAnswerSubmitted
-    );
-
-    const response: ApiResponse<AnswerResponse> = {
-      success: true,
-      data: result,
-    };
-
-    res.json(response);
-  } catch (error) {
-    console.error('Error in submitAnswer:', error);
-    res.status(500).json({
+/**
+ * Send an error response. Errors the game rules raise carry their own status
+ * and a message that is safe to show; anything else is a 500.
+ */
+function sendError(res: Response, error: unknown, fallbackMessage: string) {
+  if (error instanceof GameError) {
+    return res.status(error.status).json({
       success: false,
-      error: 'Failed to submit answer',
+      error: error.message,
     });
   }
+
+  console.error(`${fallbackMessage}:`, error);
+  return res.status(500).json({
+    success: false,
+    error: fallbackMessage,
+  });
+}
+
+function parsePositiveInt(value: unknown, fallback: number, max: number): number {
+  const parsed = parseInt(String(value), 10);
+  if (isNaN(parsed) || parsed < 1) return fallback;
+  return Math.min(parsed, max);
 }
 
 /**
  * GET /api/history
- * Get user's game history (word-level)
+ * Get the logged-in user's game history (word-level)
  */
 export async function getHistory(req: Request, res: Response) {
   try {
-    const { page = '1', limit = '20', userId } = req.query;
+    const pageNum = parsePositiveInt(req.query.page, 1, 100000);
+    const limitNum = parsePositiveInt(req.query.limit, 20, 100);
 
-    const pageNum = parseInt(page as string);
-    const limitNum = parseInt(limit as string);
-    const userIdNum = userId ? parseInt(userId as string) : undefined;
-
-    const history = await getGameHistory(userIdNum, pageNum, limitNum);
+    const history = await getGameHistory(req.user!.userId, pageNum, limitNum);
 
     res.json({
       success: true,
@@ -85,68 +83,46 @@ export async function getHistory(req: Request, res: Response) {
       },
     });
   } catch (error) {
-    console.error('Error in getHistory:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to get history',
-    });
+    sendError(res, error, 'Failed to get history');
   }
 }
 
 /**
  * GET /api/history/detailed
- * Get detailed game history with all words and selections
+ * Get the logged-in user's game history with all words and selections
  */
 export async function getDetailedHistory(req: Request, res: Response) {
   try {
-    const { page = '1', limit = '10', userId } = req.query;
+    const pageNum = parsePositiveInt(req.query.page, 1, 100000);
+    const limitNum = parsePositiveInt(req.query.limit, 10, 50);
 
-    const pageNum = parseInt(page as string);
-    const limitNum = parseInt(limit as string);
-    const userIdNum = userId ? parseInt(userId as string) : undefined;
-
-    const history = await getDetailedGameHistory(userIdNum, pageNum, limitNum);
+    const history = await getDetailedGameHistory(req.user!.userId, pageNum, limitNum);
 
     res.json({
       success: true,
       data: history,
     });
   } catch (error) {
-    console.error('Error in getDetailedHistory:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to get detailed history',
-    });
+    sendError(res, error, 'Failed to get detailed history');
   }
 }
 
 /**
  * GET /api/stats/summary
- * Get user's game statistics
+ * Get the logged-in user's game statistics
  */
 export async function getStats(req: Request, res: Response) {
   try {
-    const { userId } = req.query;
-    const userIdNum = userId ? parseInt(userId as string) : undefined;
-
-    const stats = await getGameStats(userIdNum);
+    const stats = await getGameStats(req.user!.userId);
 
     res.json({
       success: true,
       data: stats,
     });
   } catch (error) {
-    console.error('Error in getStats:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to get stats',
-    });
+    sendError(res, error, 'Failed to get stats');
   }
 }
-
-/**
- * NEW GAME FORMAT ENDPOINTS
- */
 
 /**
  * GET /api/game/presets
@@ -161,11 +137,7 @@ export async function getPresets(req: Request, res: Response) {
       data: presets,
     });
   } catch (error) {
-    console.error('Error in getPresets:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to get difficulty presets',
-    });
+    sendError(res, error, 'Failed to get difficulty presets');
   }
 }
 
@@ -175,22 +147,25 @@ export async function getPresets(req: Request, res: Response) {
  */
 export async function start(req: Request, res: Response) {
   try {
-    const { difficulty, userId, sessionId, timerEnabled } = req.body;
+    const { difficulty, timerEnabled } = req.body;
+    const caller = getCaller(req);
 
     // Validate required fields
-    if (!difficulty || !sessionId) {
+    if (!difficulty || typeof difficulty !== 'string' || !caller.sessionId) {
       return res.status(400).json({
         success: false,
         error: 'Missing required fields: difficulty and sessionId',
       });
     }
 
-    // Start game
+    // The game is attributed to the logged-in user from their token, if any
     const gameData = await startGame({
       difficulty,
-      userId,
-      sessionId,
+      userId: caller.userId,
+      sessionId: caller.sessionId,
       timerEnabled,
+      // Optional extras the player switched on; unknown names are dropped
+      extraCollections: sanitizeExtraCollections(req.body.collections),
     });
 
     res.json({
@@ -198,99 +173,46 @@ export async function start(req: Request, res: Response) {
       data: gameData,
     });
   } catch (error) {
-    console.error('Error in start:', error);
-    res.status(500).json({
-      success: false,
-      error: error instanceof Error ? error.message : 'Failed to start game',
-    });
-  }
-}
-
-/**
- * POST /api/game/create-word-history
- * Create history record when word is displayed to user
- */
-export async function createHistory(req: Request, res: Response) {
-  try {
-    const { gameId, correctSenseId, wrongSenseIds, defOrder, timeLimit } = req.body;
-
-    // Validate required fields
-    if (!gameId || !correctSenseId || !wrongSenseIds || defOrder === undefined || !timeLimit) {
-      return res.status(400).json({
-        success: false,
-        error: 'Missing required fields',
-      });
-    }
-
-    // Create history record
-    const result = await createWordHistory({
-      gameId,
-      correctSenseId,
-      wrongSenseIds,
-      defOrder,
-      timeLimit,
-    });
-
-    res.json({
-      success: true,
-      data: result,
-    });
-  } catch (error) {
-    console.error('Error in createHistory:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to create history record',
-    });
+    sendError(res, error, 'Failed to start game');
   }
 }
 
 /**
  * POST /api/game/submit-word
- * Submit answer for a single word in the new game format
+ * Submit the player's choice for one word. The server decides whether it is correct.
  */
 export async function submitWord(req: Request, res: Response) {
   try {
-    const { gameId, historyId, selectedSenseId, correctSenseId, hintsUsed, divulged } = req.body;
+    const gameId = Number(req.body.gameId);
+    const historyId = Number(req.body.historyId);
+    const selectedSenseId = Number(req.body.selectedSenseId);
+    const { hintsUsed, divulged } = req.body;
 
     // Validate required fields
-    if (!gameId || !historyId || selectedSenseId === undefined || !correctSenseId) {
+    if (!Number.isInteger(gameId) || !Number.isInteger(historyId) || !Number.isInteger(selectedSenseId)) {
       return res.status(400).json({
         success: false,
         error: 'Missing required fields',
       });
     }
 
-    console.log('[SCORING] submitWord request:', {
-      gameId,
-      historyId,
-      selectedSenseId,
-      correctSenseId,
-      hintsUsed,
-      divulged
-    });
-
-    // Submit answer with optional scoring parameters
-    const result = await submitWordAnswer({
-      gameId,
-      historyId,
-      selectedSenseId,
-      correctSenseId,
-      hintsUsed: hintsUsed || 0,      // Default to 0 if not provided
-      divulged: divulged || false,    // Default to false if not provided
-    });
-
-    console.log('[SCORING] submitWord response:', result);
+    const result = await submitWordAnswer(
+      {
+        gameId,
+        historyId,
+        selectedSenseId,
+        hintsUsed: hintsUsed || 0,      // Default to 0 if not provided
+        divulged: divulged === true,    // Default to false if not provided
+      },
+      getCaller(req)
+    );
 
     res.json({
       success: true,
       data: result,
     });
   } catch (error) {
-    console.error('Error in submitWord:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to submit answer',
-    });
+    sendError(res, error, 'Failed to submit answer');
   }
 }
 
@@ -300,33 +222,35 @@ export async function submitWord(req: Request, res: Response) {
  */
 export async function complete(req: Request, res: Response) {
   try {
-    const { gameId, timeRemaining, reason } = req.body;
+    const gameId = Number(req.body.gameId);
+    const timeRemaining = Number(req.body.timeRemaining) || 0;
+    const reason: CompleteReason = COMPLETE_REASONS.includes(req.body.reason)
+      ? req.body.reason
+      : 'completed';
 
     // Validate required fields
-    if (!gameId || timeRemaining === undefined) {
+    if (!Number.isInteger(gameId)) {
       return res.status(400).json({
         success: false,
-        error: 'Missing required fields: gameId and timeRemaining',
+        error: 'Missing required field: gameId',
       });
     }
 
-    // Complete game
-    const result = await completeGame({
-      gameId,
-      timeRemaining,
-      reason,
-    });
+    const result = await completeGame(
+      {
+        gameId,
+        timeRemaining,
+        reason,
+      },
+      getCaller(req)
+    );
 
     res.json({
       success: true,
       data: result,
     });
   } catch (error) {
-    console.error('Error in complete:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to complete game',
-    });
+    sendError(res, error, 'Failed to complete game');
   }
 }
 
@@ -336,31 +260,31 @@ export async function complete(req: Request, res: Response) {
  */
 export async function getNextBatch(req: Request, res: Response) {
   try {
-    const { gameId, batchSize } = req.body;
+    const gameId = Number(req.body.gameId);
+    const { batchSize } = req.body;
 
     // Validate required fields
-    if (!gameId) {
+    if (!Number.isInteger(gameId)) {
       return res.status(400).json({
         success: false,
         error: 'Missing required field: gameId',
       });
     }
 
-    // Fetch next batch
-    const result = await fetchNextBatch({
-      gameId,
-      batchSize,
-    });
+    const result = await fetchNextBatch(
+      {
+        gameId,
+        batchSize,
+        extraCollections: sanitizeExtraCollections(req.body.collections),
+      },
+      getCaller(req)
+    );
 
     res.json({
       success: true,
       data: result,
     });
   } catch (error) {
-    console.error('Error in getNextBatch:', error);
-    res.status(500).json({
-      success: false,
-      error: error instanceof Error ? error.message : 'Failed to fetch next batch',
-    });
+    sendError(res, error, 'Failed to fetch next batch');
   }
 }

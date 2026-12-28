@@ -7,7 +7,30 @@
  * - Formatting pronunciation data for display
  */
 
-import { syllable } from 'syllable';
+/**
+ * Count syllables in an English word using a rule-based approach.
+ * Handles common patterns: silent-e, diphthongs, -le endings, etc.
+ */
+function countSyllables(word: string): number {
+  word = word.toLowerCase().trim();
+  if (word.length <= 2) return 1;
+
+  // Remove trailing silent-e (but not words like "the")
+  let w = word.replace(/(?:[^laeiouy]e)$/, '');
+  if (w.length === 0) w = word;
+
+  // Count vowel groups (consecutive vowels = one syllable)
+  const vowelGroups = w.match(/[aeiouy]+/g);
+  let count = vowelGroups ? vowelGroups.length : 1;
+
+  // Adjust for common patterns
+  // -le at end adds a syllable (e.g., "table", "simple")
+  if (/le$/.test(word) && word.length > 2 && !/[aeiouy]le$/.test(word)) {
+    count++;
+  }
+
+  return Math.max(1, count);
+}
 
 /**
  * Parse syllables from IPA notation
@@ -140,7 +163,7 @@ export function parseSyllablesFromIPA(ipa: string): {
  * syllable counting for English words.
  */
 export function getSyllableCountAlgorithmic(word: string): number {
-  return syllable(word);
+  return countSyllables(word);
 }
 
 /**

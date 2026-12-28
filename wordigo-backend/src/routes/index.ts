@@ -9,7 +9,7 @@ import * as userPreferencesController from '../controllers/userPreferencesContro
 import * as categoryController from '../controllers/categoryController';
 import * as authController from '../controllers/authController';
 import * as wordLookupController from '../controllers/wordLookupController';
-import { requireAuth } from '../middleware/auth';
+import { requireAuth, optionalAuth } from '../middleware/auth';
 
 const router = Router();
 
@@ -25,28 +25,26 @@ router.put('/auth/update-profile', requireAuth, authController.updateProfile);
 router.put('/auth/change-password', requireAuth, authController.changePassword);
 
 // Word routes
-router.get('/word', wordController.getWord);
 router.get('/landing-word', wordController.getLandingWord);
-router.get('/word-lookup/:word', wordLookupController.getWordLookup);
+router.get('/word-lookup/:word', optionalAuth, wordLookupController.getWordLookup);
 
-// Game routes (legacy format)
-router.post('/game/answer', gameController.submitAnswer);
-router.get('/history', gameController.getHistory);
-router.get('/history/detailed', gameController.getDetailedHistory);
-router.get('/stats/summary', gameController.getStats);
+// History and stats: always the logged-in user's own
+router.get('/history', requireAuth, gameController.getHistory);
+router.get('/history/detailed', requireAuth, gameController.getDetailedHistory);
+router.get('/stats/summary', requireAuth, gameController.getStats);
 
-// New game format routes
+// Game routes: guests can play, so auth is optional. A game belongs to the
+// account (or, for guests, the browser session) that started it.
 router.get('/game/presets', gameController.getPresets);
-router.post('/game/start', gameController.start);
-router.post('/game/create-word-history', gameController.createHistory);
-router.post('/game/submit-word', gameController.submitWord);
-router.post('/game/complete', gameController.complete);
-router.post('/game/fetch-next-batch', gameController.getNextBatch);
+router.post('/game/start', optionalAuth, gameController.start);
+router.post('/game/submit-word', optionalAuth, gameController.submitWord);
+router.post('/game/complete', optionalAuth, gameController.complete);
+router.post('/game/fetch-next-batch', optionalAuth, gameController.getNextBatch);
 
 // User preferences routes
 router.get('/preferences/categories', userPreferencesController.getCategories);
-router.get('/preferences/:userId', userPreferencesController.getPreferences);
-router.put('/preferences/:userId', userPreferencesController.updatePreferences);
+router.get('/preferences/:userId', requireAuth, userPreferencesController.getPreferences);
+router.put('/preferences/:userId', requireAuth, userPreferencesController.updatePreferences);
 
 // Category routes (two-tier system)
 router.get('/categories', categoryController.getCategories); // ?mode=simple|advanced&counts=true
