@@ -7,27 +7,12 @@
 
 import prisma from '../utils/prisma';
 import { getWrongDefinitions } from './wrongDefinitionService';
-import {
-  parseSyllablesFromIPA,
-  formatSyllablesForDisplay,
-  getSyllableCountAlgorithmic
-} from '../utils/pronunciationUtils';
-import {
-  syllabifyEnglishWord,
-  formatEnglishSyllables
-} from '../utils/englishSyllabifier';
+import { buildPronunciationData, PronunciationData } from '../utils/pronunciationBuilder';
 
 
 // Constants from original PHP
 const TOTAL_WORDS = 147478;
 const DEF_NUM_CHAR_BAND_MULTIPLIER = 15; // Timer multiplier (15s per band)
-
-interface PronunciationData {
-  ipa: string;
-  syllables: string[];
-  syllableCount: number;
-  formattedSyllables: string;
-}
 
 interface WordData {
   wordid: number;
@@ -1061,60 +1046,7 @@ async function fetchPronunciationData(word: string): Promise<PronunciationData |
     }),
   ]);
 
-  if (pronunciationRecords.length > 0) {
-    const ipa = pronunciationRecords[0].ipa;
-    let syllableCount = 0;
-    let syllables: string[] = [];
-    let formattedSyllables = '';
-
-    if (cmudictRecord) {
-      // Use accurate CMUDict syllable data + English syllabification
-      syllableCount = cmudictRecord.syllable_count;
-      const englishSyllables = syllabifyEnglishWord(word, syllableCount);
-      syllables = englishSyllables;
-      formattedSyllables = formatEnglishSyllables(englishSyllables);
-    } else {
-      // Fall back to IPA parsing
-      const parsed = parseSyllablesFromIPA(ipa);
-      syllableCount = parsed.syllableCount;
-      syllables = parsed.syllables;
-      formattedSyllables = formatSyllablesForDisplay(
-        parsed.syllables,
-        parsed.primaryStress,
-        parsed.secondaryStress
-      );
-    }
-
-    return {
-      ipa,
-      syllables,
-      syllableCount,
-      formattedSyllables,
-    };
-  } else if (cmudictRecord) {
-    // Have CMUDict but no IPA - generate English syllables
-    const englishSyllables = syllabifyEnglishWord(word, cmudictRecord.syllable_count);
-    return {
-      ipa: '', // No IPA available
-      syllables: englishSyllables,
-      syllableCount: cmudictRecord.syllable_count,
-      formattedSyllables: formatEnglishSyllables(englishSyllables),
-    };
-  } else {
-    // Fallback: Use algorithmic syllable counting
-    const syllableCount = getSyllableCountAlgorithmic(word);
-    if (syllableCount > 0) {
-      const englishSyllables = syllabifyEnglishWord(word, syllableCount);
-      return {
-        ipa: '',
-        syllables: englishSyllables,
-        syllableCount,
-        formattedSyllables: formatEnglishSyllables(englishSyllables),
-      };
-    }
-  }
-
-  return undefined;
+  return buildPronunciationData(word, pronunciationRecords[0]?.ipa, cmudictRecord?.syllable_count);
 }
 
 export { GameWord, WordData, fetchPronunciationData };

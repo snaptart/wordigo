@@ -10,7 +10,8 @@
 
 import prisma from '../utils/prisma';
 import { GameWord, getRandomWord } from './wordService';
-import { resolveWordSelection, getRandomWordForSelection } from './wordSelectionService';
+import { resolveWordSelection, getRandomWordForSelection, WORD_LENGTH_THRESHOLDS } from './wordSelectionService';
+import { getBankQuestions, ServedQuestion } from './questionBankService';
 import { updateAdaptiveDifficulty, getUserPreferences } from './userPreferencesService';
 import { ScoringService } from './scoringService';
 
@@ -338,31 +339,60 @@ export async function getGameStats(userId: number) {
  * WORD ISSUING
  */
 
-interface PreloadedWord extends GameWord {
+/** A question that can be issued to a player, whichever way it was made. */
+type PlayableWord = GameWord | ServedQuestion;
+
+type PreloadedWord = PlayableWord & {
   historyId: number;
-}
+};
+
+const DEFAULT_BAND = 3; // medium
 
 /**
- * Build `count` questions for a player, skipping any sense in `excludeSenseIds`.
+ * Get `count` questions for a player, skipping any sense in `excludeSenseIds`.
  *
- * Questions are built concurrently: each one needs several database round
- * trips, and building them one after another was what made starting a game
- * take many seconds.
+ * Questions come from the question bank when it has them: one query, already
+ * curated. Anything the bank cannot supply (it has not been generated yet, or
+ * the player's filters leave too few) is built live from the dictionary.
  */
 async function generateWords(
   count: number,
   userId: number | null,
   presetBand: number | null,
-  excludeSenseIds: Iterable<number> = []
-): Promise<GameWord[]> {
+  excludeSenseIds: Iterable<number> = [],
+  extraCollections: string[] = []
+): Promise<PlayableWord[]> {
   // Logged-in players get their saved preferences; resolve them once for the whole batch
   const selection = userId ? await resolveWordSelection({ userId }) : null;
+
+  const words: PlayableWord[] = [];
+  const used = new Set<number>(excludeSenseIds);
+
+  const banked = await getBankQuestions({
+    band: selection?.difficultyBand ?? presetBand ?? DEFAULT_BAND,
+    count,
+    excludeSenseIds: Array.from(used),
+    // Names of people and places, only if the player asked for them. They
+    // exist only in the bank; live generation is always ordinary vocabulary.
+    extraCollections,
+    lexdomainIds: selection?.categoryDomainIds,
+    maxWordLength: selection && selection.wordLengthFilter !== 'all'
+      ? WORD_LENGTH_THRESHOLDS[selection.wordLengthFilter].max
+      : undefined,
+  });
+
+  for (const question of banked) {
+    used.add(question.correctWord.senseid);
+    words.push(question);
+  }
+
+  // Build the rest live. Questions are built concurrently: each one needs
+  // several database round trips, and building them one after another was
+  // what made starting a game take many seconds.
   const buildOne = (): Promise<GameWord> =>
     selection ? getRandomWordForSelection(selection) : getRandomWord(presetBand || undefined);
 
-  const words: GameWord[] = [];
-  const used = new Set<number>(excludeSenseIds);
-  let attemptsLeft = count * 4; // bounded, so a bad filter can't loop forever
+  let attemptsLeft = (count - words.length) * 4; // bounded, so a bad filter can't loop forever
   let lastError: unknown;
 
   while (words.length < count && attemptsLeft > 0) {
@@ -401,7 +431,7 @@ async function generateWords(
  */
 async function issueWords(
   game: { id: number; userID: number | null; phpSessionID: string | null; timeLimit: number },
-  words: GameWord[]
+  words: PlayableWord[]
 ): Promise<PreloadedWord[]> {
   if (words.length === 0) return [];
 
@@ -438,6 +468,8 @@ interface StartGameParams {
   userId?: number;
   sessionId: string;
   timerEnabled?: boolean;
+  /** Optional question collections the player switched on ('people', 'places') */
+  extraCollections?: string[];
 }
 
 interface StartGameResult {
@@ -498,7 +530,7 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
       },
     }),
     // Don't let a word failure reject before the game row exists; handle it below
-    generateWords(preset.wordCount, userId, preset.difficultyBand).catch((error: unknown) => error as Error),
+    generateWords(preset.wordCount, userId, preset.difficultyBand, [], params.extraCollections).catch((error: unknown) => error as Error),
   ]);
 
   if (words instanceof Error) {
@@ -896,6 +928,8 @@ export async function getDifficultyPresets() {
 interface FetchNextBatchParams {
   gameId: number;
   batchSize?: number;
+  /** Optional question collections the player switched on ('people', 'places') */
+  extraCollections?: string[];
 }
 
 interface FetchNextBatchResult {
@@ -948,7 +982,8 @@ export async function fetchNextBatch(
     batchSize,
     game.userID,
     preset.difficultyBand,
-    usedHistory.map(h => h.senseid)
+    usedHistory.map(h => h.senseid),
+    params.extraCollections
   );
 
   const issuedWords = await issueWords(game, words);

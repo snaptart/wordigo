@@ -1,0 +1,256 @@
+/**
+ * Question Bank Service
+ *
+ * Serves questions that were built ahead of time (the wordigo_questions and
+ * wordigo_question_options tables, filled by `npm run generate:questions`).
+ * Fetching a game's worth is two indexed queries, where building them live
+ * walks the dictionary graph for every word.
+ *
+ * Each stored question has a pool of fair wrong answers, and three are drawn
+ * from it every time the question is served, so a word does not come back
+ * with the same options (see questionBank/draw.ts).
+ *
+ * The bank is optional. If the tables are missing, empty, or have too few
+ * questions for a player's filters, this returns what it can - possibly
+ * nothing - and the caller builds the rest live.
+ */
+
+import prisma from '../utils/prisma';
+import type { BankOption } from '../questionBank/generator';
+import { DEFAULT_COLLECTION, sanitizeExtraCollections } from '../questionBank/curation';
+import { drawFromPool, DISTRACTORS_PER_QUESTION } from '../questionBank/draw';
+
+export { sanitizeExtraCollections };
+
+export interface BankQuestionRequest {
+  /** Difficulty band 1-5 */
+  band: number;
+  count: number;
+  /** Senses already used in this game */
+  excludeSenseIds?: number[];
+  /**
+   * Optional collections to mix in ('people', 'places'). Ordinary vocabulary
+   * is always included; these are only added when the player asked for them.
+   */
+  extraCollections?: string[];
+  /** Only ordinary words from one of these lexical domains */
+  lexdomainIds?: number[];
+  /** Only ordinary words up to this many letters */
+  maxWordLength?: number;
+  questionType?: string;
+}
+
+/** An answer option as the game client receives it. */
+type ServedOption = Omit<BankOption, 'definition'> & { strategy: string };
+
+/** A banked question ready to send, in the shape the game client already understands. */
+export interface ServedQuestion {
+  correctWord: ServedOption & { goodDefinition: string };
+  wrongWords: Array<ServedOption & { badDefinition: string }>;
+  /** Suggested seconds to answer, from the length of the definition */
+  timer: number;
+  /** Which of the four positions holds the right answer (0-3) */
+  defOrder: number;
+}
+
+interface QuestionRow {
+  senseid: number;
+  distractor_sense_ids: number[];
+  distractor_strategies: string[];
+}
+
+interface OptionRow {
+  senseid: number;
+  payload: BankOption;
+}
+
+// With extras switched on, ordinary words still make up most of a game:
+// each extra collection gets one share to ordinary vocabulary's three.
+const DEFAULT_COLLECTION_WEIGHT = 3;
+const EXTRA_COLLECTION_WEIGHT = 1;
+
+// After a failed read (typically: the tables have not been created yet),
+// don't try again on every request
+const RETRY_AFTER_FAILURE_MS = 60_000;
+let unavailableUntil = 0;
+
+/**
+ * Pick up to `count` random questions matching the request, each with three
+ * wrong answers freshly drawn from its pool.
+ */
+export async function getBankQuestions(request: BankQuestionRequest): Promise<ServedQuestion[]> {
+  const { count } = request;
+
+  if (count <= 0 || process.env.QUESTION_BANK === 'off' || Date.now() < unavailableUntil) {
+    return [];
+  }
+
+  try {
+    const chosen = new Map<number, QuestionRow>();
+
+    // Ask for more than needed: two random points can land on the same row
+    for (const row of await pickAtRandomPoints(request, count * 2)) {
+      if (chosen.size >= count) break;
+      chosen.set(row.senseid, row);
+    }
+
+    // Short when the pool is small or filtered hard; take whatever else matches
+    if (chosen.size < count) {
+      for (const row of await pickInOrder(request, Array.from(chosen.keys()), count - chosen.size)) {
+        chosen.set(row.senseid, row);
+      }
+    }
+
+    if (chosen.size === 0) return [];
+
+    // Draw each question's three wrong answers, then fetch every option needed in one go
+    const drawn = Array.from(chosen.values()).map(row => ({
+      senseId: row.senseid,
+      wrong: drawFromPool(
+        row.distractor_sense_ids.map((senseId, i) => ({ senseId, strategy: row.distractor_strategies[i] })),
+        entry => entry.strategy
+      ),
+    }));
+
+    const options = await fetchOptions(
+      drawn.flatMap(question => [question.senseId, ...question.wrong.map(entry => entry.senseId)])
+    );
+
+    const served: ServedQuestion[] = [];
+    for (const question of drawn) {
+      const correct = options.get(question.senseId);
+      const wrong = question.wrong.map(entry => ({ entry, option: options.get(entry.senseId) }));
+
+      // Should not happen (options are written before questions), but a
+      // question with a missing option is skipped rather than served broken
+      if (!correct || wrong.length < DISTRACTORS_PER_QUESTION || wrong.some(w => !w.option)) continue;
+
+      served.push({
+        correctWord: { ...withoutDefinition(correct), strategy: 'correct', goodDefinition: correct.definition },
+        wrongWords: wrong.map(({ entry, option }) => ({
+          ...withoutDefinition(option!),
+          strategy: entry.strategy,
+          badDefinition: option!.definition,
+        })),
+        // Short (< 40 chars) = 15s, Medium (40-80) = 30s, Long (> 80) = 45s
+        timer: correct.definition.length < 40 ? 15 : correct.definition.length < 80 ? 30 : 45,
+        // Random definition order (0-3, which position has the correct answer)
+        defOrder: Math.floor(Math.random() * 4),
+      });
+    }
+
+    return served;
+  } catch (error) {
+    unavailableUntil = Date.now() + RETRY_AFTER_FAILURE_MS;
+    console.warn(
+      '[QuestionBank] Unavailable, building questions live instead:',
+      error instanceof Error ? error.message.split('\n').pop() : error
+    );
+    return [];
+  }
+}
+
+function withoutDefinition(option: BankOption): Omit<BankOption, 'definition'> {
+  const { definition: _definition, ...rest } = option;
+  return rest;
+}
+
+async function fetchOptions(senseIds: number[]): Promise<Map<number, BankOption>> {
+  const rows = await prisma.$queryRawUnsafe<OptionRow[]>(
+    `SELECT senseid, payload FROM wordigo_question_options WHERE senseid = ANY($1::int[])`,
+    Array.from(new Set(senseIds))
+  );
+  return new Map(rows.map(row => [row.senseid, row.payload]));
+}
+
+/** Which collection each of `points` random picks should come from. */
+function assignCollections(extraCollections: string[], points: number): string[] {
+  const weighted: string[] = Array(DEFAULT_COLLECTION_WEIGHT).fill(DEFAULT_COLLECTION);
+  for (const name of extraCollections) {
+    for (let i = 0; i < EXTRA_COLLECTION_WEIGHT; i++) weighted.push(name);
+  }
+
+  return Array.from({ length: points }, () => weighted[Math.floor(Math.random() * weighted.length)]);
+}
+
+/**
+ * The WHERE conditions for a request, appending their values to `params`.
+ * The collection itself is matched by the caller.
+ */
+function buildFilters(request: BankQuestionRequest, params: unknown[], excludeSenseIds: number[]): string {
+  const add = (value: unknown) => {
+    params.push(value);
+    return `$${params.length}`;
+  };
+
+  let sql = `question_type = ${add(request.questionType || 'definition')}`
+    + ` AND difficulty_band = ${add(request.band)}`
+    + ` AND is_active`;
+
+  if (excludeSenseIds.length > 0) {
+    sql += ` AND senseid <> ALL(${add(excludeSenseIds)}::int[])`;
+  }
+
+  // A player's category and word-length preferences describe ordinary
+  // vocabulary; they don't apply to names of people and places
+  const generalOnly: string[] = [];
+  if (request.lexdomainIds && request.lexdomainIds.length > 0) {
+    generalOnly.push(`lexdomainid = ANY(${add(request.lexdomainIds)}::int[])`);
+  }
+  if (request.maxWordLength) {
+    generalOnly.push(`word_length <= ${add(request.maxWordLength)}`);
+  }
+  if (generalOnly.length > 0) {
+    sql += ` AND (collection <> ${add(DEFAULT_COLLECTION)} OR (${generalOnly.join(' AND ')}))`;
+  }
+
+  return sql;
+}
+
+const QUESTION_COLUMNS = 'senseid, distractor_sense_ids, distractor_strategies';
+
+/**
+ * One question per random point: for each point, the first matching row at or
+ * after it in rand_key order, within that point's collection. Each is an
+ * index seek, so the cost does not grow with the size of the bank.
+ */
+async function pickAtRandomPoints(request: BankQuestionRequest, points: number): Promise<QuestionRow[]> {
+  const params: unknown[] = [
+    Array.from({ length: points }, () => Math.random()),
+    assignCollections(sanitizeExtraCollections(request.extraCollections), points),
+  ];
+  const filters = buildFilters(request, params, request.excludeSenseIds || []);
+
+  return prisma.$queryRawUnsafe<QuestionRow[]>(
+    `SELECT q.*
+     FROM unnest($1::float8[], $2::text[]) AS point(r, collection)
+     CROSS JOIN LATERAL (
+       SELECT ${QUESTION_COLUMNS}
+       FROM wordigo_questions
+       WHERE ${filters} AND collection = point.collection AND rand_key >= point.r
+       ORDER BY rand_key
+       LIMIT 1
+     ) q`,
+    ...params
+  );
+}
+
+/**
+ * Matching questions from the start of rand_key order, skipping ones already chosen.
+ */
+async function pickInOrder(request: BankQuestionRequest, alreadyChosen: number[], limit: number): Promise<QuestionRow[]> {
+  const params: unknown[] = [];
+  const filters = buildFilters(request, params, [...(request.excludeSenseIds || []), ...alreadyChosen]);
+  params.push([DEFAULT_COLLECTION, ...sanitizeExtraCollections(request.extraCollections)]);
+  const collectionsParam = `$${params.length}`;
+  params.push(limit);
+
+  return prisma.$queryRawUnsafe<QuestionRow[]>(
+    `SELECT ${QUESTION_COLUMNS}
+     FROM wordigo_questions
+     WHERE ${filters} AND collection = ANY(${collectionsParam}::text[])
+     ORDER BY rand_key
+     LIMIT $${params.length}`,
+    ...params
+  );
+}
