@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import './LandingPage.css';
 import efTab from '../assets/EF-Tab.png';
 
@@ -6,88 +6,71 @@ interface LandingPageProps {
   onStart: () => void;
 }
 
-interface LandingWordData {
-  wrongDefinition: string;
-  defOrder: number; // 0 = correct first, 1 = wrong first
-}
+// Hardcoded entry for "definable"
+const DEFINABLE_WORD = {
+  word: 'de·find·able',
+  ipa: '/dɪˈfaɪndəbəɫ/',
+  posName: 'noun',
+  correctDefinition: 'a highly addictive online dictionary game'
+};
+
+// Decoy definitions for the front page. They ship with the app so the first
+// screen appears instantly and never depends on the API being awake.
+const DECOY_DEFINITIONS = [
+  'a small flat-bottomed boat moved along a river with a pole',
+  'the hard outer covering of a seed or nut',
+  'a craftsman who makes and repairs wooden barrels',
+  'a long narrow inlet of the sea between steep cliffs',
+  'the soft, wavering light of a candle seen from a distance',
+  'a heavy woollen cloth with a raised, felted surface',
+  'a person who studies the origin and history of words',
+  'the fine dust carried from one flower to another by bees',
+  'a low wall built along the edge of a roof or bridge',
+  'a stringed instrument played by plucking with a quill',
+  'the short period of fading light after the sun has set',
+  'a tool with a curved blade for cutting grass or grain',
+  'a narrow ridge of sand built up by tides at a river mouth',
+  'a sweet paste of ground almonds and sugar',
+  'the part of a river where the current runs fastest',
+  'a formal statement given under oath before a court',
+  'a small enclosed field where horses are kept or exercised',
+  'the dry husks separated from grain by threshing',
+  'a bird of the crow family noted for collecting bright objects',
+  'a covered walk with arches along one or both sides',
+  'the metal frame that holds the wick of an oil lamp',
+  'a traveller who makes a long journey to a sacred place',
+  'the thin layer of ice that forms on roads after freezing rain',
+  'a knot used to shorten a rope without cutting it',
+  'the keeper of the records in a medieval monastery',
+  'a wind that blows steadily toward the equator',
+  'a shallow dish in which a plant pot is stood',
+  'the right to graze animals on common land',
+  'a short tale meant to teach a moral lesson',
+  'the curved upper surface of a liquid in a narrow tube',
+  'a loose sleeveless garment worn over armour',
+  'the smallest pig in a litter',
+  'a ring of light seen around the moon in misty weather',
+  'a clerk who copies documents out by hand',
+  'the hollow in a hillside where a stream begins',
+  'a brass instrument with a slide for changing its pitch',
+];
+
+const randomIndex = (length: number, except?: number): number => {
+  if (length <= 1) return 0;
+  let index = Math.floor(Math.random() * length);
+  if (index === except) {
+    index = (index + 1) % length;
+  }
+  return index;
+};
 
 const LandingPage: React.FC<LandingPageProps> = ({ onStart }) => {
-  const [wordData, setWordData] = useState<LandingWordData | null>(null);
+  const [decoyIndex, setDecoyIndex] = useState(() => randomIndex(DECOY_DEFINITIONS.length));
+  // 0 = correct definition first, 1 = decoy first
+  const [defOrder, setDefOrder] = useState(() => Math.floor(Math.random() * 2));
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [showFeedback, setShowFeedback] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [loadingDefinition, setLoadingDefinition] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [isFadingOut, setIsFadingOut] = useState(false);
-
-  // Hardcoded data for "definable"
-  const DEFINABLE_WORD = {
-    word: 'de·find·able',
-    ipa: '/dɪˈfaɪndəbəɫ/',
-    posName: 'noun',
-    correctDefinition: 'a highly addictive online dictionary game'
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        setLoading(true);
-        setError(null);
-        const response = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/landing-word`);
-        const result = await response.json();
-        if (cancelled) return;
-        if (result.success && result.data) {
-          setWordData({
-            wrongDefinition: result.data.wrongDefinition,
-            defOrder: Math.floor(Math.random() * 2)
-          });
-        } else {
-          setError('Failed to load word');
-        }
-      } catch (err) {
-        if (!cancelled) {
-          console.error('Error fetching landing word:', err);
-          setError('Failed to load word');
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
-
-  const fetchLandingWord = async (isRefresh = false) => {
-    try {
-      // Only show full loading on initial load, not on refresh
-      if (isRefresh) {
-        setLoadingDefinition(true);
-      } else {
-        setLoading(true);
-      }
-      setError(null);
-
-      const response = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/landing-word`);
-      const result = await response.json();
-
-      if (result.success && result.data) {
-        setWordData({
-          wrongDefinition: result.data.wrongDefinition,
-          defOrder: Math.floor(Math.random() * 2) // Randomize order
-        });
-      } else {
-        setError('Failed to load word');
-      }
-    } catch (err) {
-      console.error('Error fetching landing word:', err);
-      setError('Failed to load word');
-    } finally {
-      setLoading(false);
-      setLoadingDefinition(false);
-    }
-  };
 
   const handleDefinitionClick = (index: number) => {
     if (showFeedback) return; // Already answered
@@ -96,8 +79,7 @@ const LandingPage: React.FC<LandingPageProps> = ({ onStart }) => {
     setShowFeedback(true);
 
     // If correct answer, wait a moment then navigate to start
-    const isCorrect = wordData && index === wordData.defOrder;
-    if (isCorrect) {
+    if (index === defOrder) {
       setTimeout(() => {
         setIsFadingOut(true);
       }, 1200); // Start fade out after 1.2s
@@ -110,45 +92,24 @@ const LandingPage: React.FC<LandingPageProps> = ({ onStart }) => {
   };
 
   const handleNextWord = () => {
-    // Reset state and fetch new word
+    // Reset state and offer a different decoy
     setSelectedIndex(null);
     setShowFeedback(false);
-    fetchLandingWord(true); // Pass true to indicate this is a refresh
+    setDecoyIndex((current) => randomIndex(DECOY_DEFINITIONS.length, current));
+    setDefOrder(Math.floor(Math.random() * 2));
   };
 
-  if (loading) {
-    return (
-      <div className="landing-page">
-        <div className="landing-content">
-          <p className="loading-text">Loading...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (error || !wordData) {
-    return (
-      <div className="landing-page">
-        <div className="landing-content">
-          <p className="error-text">{error || 'Failed to load word'}</p>
-          <button className="retry-button" onClick={() => fetchLandingWord()}>
-            Try Again
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   // Arrange definitions based on defOrder
-  const definitions = wordData.defOrder === 0
-    ? [DEFINABLE_WORD.correctDefinition, wordData.wrongDefinition]
-    : [wordData.wrongDefinition, DEFINABLE_WORD.correctDefinition];
+  const decoy = DECOY_DEFINITIONS[decoyIndex];
+  const definitions = defOrder === 0
+    ? [DEFINABLE_WORD.correctDefinition, decoy]
+    : [decoy, DEFINABLE_WORD.correctDefinition];
 
   return (
     <div className={`landing-page ${isFadingOut ? 'fade-out' : ''}`}>
       {/* Dictionary Tab */}
       <div className="dictionary-tab">
-        <img src={efTab} alt="Dictionary tab" />
+        <img src={efTab} alt="" />
       </div>
       <div className="landing-content">
         {/* Word Display */}
@@ -162,37 +123,31 @@ const LandingPage: React.FC<LandingPageProps> = ({ onStart }) => {
 
         {/* Definition Buttons */}
         <div className="landing-definitions">
-          {loadingDefinition ? (
-            <div className="definitions-loading">
-              <p className="loading-text">Loading...</p>
-            </div>
-          ) : (
-            definitions.map((definition, index) => {
-              const isCorrect = index === wordData.defOrder;
-              const isSelected = selectedIndex === index;
-              const showCorrect = showFeedback && isCorrect;
-              const showIncorrect = showFeedback && isSelected && !isCorrect;
+          {definitions.map((definition, index) => {
+            const isCorrect = index === defOrder;
+            const isSelected = selectedIndex === index;
+            const showCorrect = showFeedback && isCorrect;
+            const showIncorrect = showFeedback && isSelected && !isCorrect;
 
-              return (
-                <button
-                  key={index}
-                  className={`landing-definition-button ${showCorrect ? 'correct' : ''} ${showIncorrect ? 'incorrect' : ''}`}
-                  onClick={() => handleDefinitionClick(index)}
-                  disabled={showFeedback || loadingDefinition}
-                >
-                  <div className="definition-content">
-                    <span className="definition-text">: {definition}</span>
-                  </div>
-                </button>
-              );
-            })
-          )}
+            return (
+              <button
+                key={`${decoyIndex}-${index}`}
+                className={`landing-definition-button ${showCorrect ? 'correct' : ''} ${showIncorrect ? 'incorrect' : ''}`}
+                onClick={() => handleDefinitionClick(index)}
+                disabled={showFeedback}
+              >
+                <div className="definition-content">
+                  <span className="definition-text">: {definition}</span>
+                </div>
+              </button>
+            );
+          })}
         </div>
 
         {/* Next Word Button or Prompt - show prompt initially, button after wrong answer */}
         {!showFeedback ? (
           <p className="choose-prompt">(choose a definition!)</p>
-        ) : showFeedback && selectedIndex !== null && selectedIndex !== wordData.defOrder ? (
+        ) : selectedIndex !== null && selectedIndex !== defOrder ? (
           <button className="next-word-button" onClick={handleNextWord}>
             next word →
           </button>

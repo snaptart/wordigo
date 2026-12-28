@@ -6,9 +6,8 @@
  * - Advanced Mode: Individual lexdomains (42 categories)
  */
 
-import { PrismaClient } from '@prisma/client';
+import prisma from '../utils/prisma';
 
-const prisma = new PrismaClient();
 
 export type CategoryMode = 'simple' | 'advanced';
 

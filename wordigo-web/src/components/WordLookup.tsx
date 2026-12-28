@@ -7,10 +7,9 @@ import type { WordLookupResponse } from '../services/api';
 interface WordLookupProps {
   onBack: () => void;
   onMenuClick: () => void;
-  userId?: number;
 }
 
-const WordLookup: React.FC<WordLookupProps> = ({ onBack, onMenuClick, userId }) => {
+const WordLookup: React.FC<WordLookupProps> = ({ onBack, onMenuClick }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [wordDetails, setWordDetails] = useState<WordLookupResponse | null>(null);
@@ -29,7 +28,7 @@ const WordLookup: React.FC<WordLookupProps> = ({ onBack, onMenuClick, userId }) 
     setWordDetails(null);
 
     try {
-      const response = await lookupWord(searchQuery.trim(), userId);
+      const response = await lookupWord(searchQuery.trim());
       setWordDetails(response);
       setIsSearching(false);
     } catch (err: any) {

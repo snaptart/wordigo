@@ -52,23 +52,30 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
 
 /**
  * Optional authentication
- * Attaches user if token is valid, but doesn't reject if missing
+ *
+ * No token: the request continues as a guest.
+ * Valid token: the user is attached to the request.
+ * Invalid or expired token: 401, so the client refreshes its token and
+ * retries. Silently treating a logged-in player as a guest would lock them
+ * out of their own game the moment their access token expired.
  */
 export function optionalAuth(req: Request, res: Response, next: NextFunction) {
-  try {
-    const authHeader = req.headers.authorization;
+  const authHeader = req.headers.authorization;
 
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.substring(7);
-      const payload = verifyAccessToken(token);
-      req.user = payload;
-    }
-
-    next();
-  } catch (error) {
-    // Invalid token - continue without auth
-    next();
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return next();
   }
+
+  try {
+    req.user = verifyAccessToken(authHeader.substring(7));
+  } catch (error) {
+    return res.status(401).json({
+      success: false,
+      error: 'Invalid or expired access token'
+    });
+  }
+
+  next();
 }
 
 export default {

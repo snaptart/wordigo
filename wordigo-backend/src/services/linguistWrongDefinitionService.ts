@@ -17,10 +17,9 @@
  * @see difficulty_rules.md for full linguistic specifications
  */
 
-import { PrismaClient } from '@prisma/client';
+import prisma from '../utils/prisma';
 import { WordData, getSimpleCategoryDisplayName } from './wordService';
 
-const prisma = new PrismaClient();
 
 /**
  * Extended filter interface with lemma-level exclusion

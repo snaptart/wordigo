@@ -5,7 +5,7 @@
  */
 
 import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
+import prisma from '../utils/prisma';
 import bcrypt from 'bcrypt';
 import {
   registerUser,
@@ -16,7 +16,6 @@ import {
 } from '../services/authService';
 import { ApiResponse, RegisterRequest, LoginRequest } from '../types';
 
-const prisma = new PrismaClient();
 
 /**
  * POST /api/auth/register

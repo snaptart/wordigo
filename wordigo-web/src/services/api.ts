@@ -1,16 +1,23 @@
 import axios from 'axios';
+import type { InternalAxiosRequestConfig } from 'axios';
 import type {
-  WordResponse,
-  AnswerResponse,
   DifficultyPreset,
   StartGameResponse,
   SubmitWordResponse,
   CompleteGameResponse,
+  CompleteReason,
   FetchNextBatchResponse,
   GameHistoryResponse
 } from '../types/index';
 
 const API_URL = import.meta.env.VITE_API_URL || '/api';
+
+const ACCESS_TOKEN_KEY = 'wordigo_access_token';
+const USER_KEY = 'wordigo_user';
+const SESSION_ID_KEY = 'wordigo_session_id';
+
+/** Fired on `window` when the login can no longer be refreshed and the player is now a guest. */
+export const AUTH_EXPIRED_EVENT = 'wordigo:auth-expired';
 
 const api = axios.create({
   baseURL: API_URL,
@@ -20,118 +27,142 @@ const api = axios.create({
   withCredentials: true, // Important for cookies
 });
 
-// Add access token to requests if available
+// Generate a session ID for anonymous users. A guest's games belong to this
+// id, so it is sent with every request.
+const getSessionId = (): string => {
+  let sessionId = localStorage.getItem(SESSION_ID_KEY);
+  if (!sessionId) {
+    const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+    sessionId = `session_${random}`;
+    localStorage.setItem(SESSION_ID_KEY, sessionId);
+  }
+  return sessionId;
+};
+
+// Identify the caller: session id always, access token if logged in
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('wordigo_access_token');
+  config.headers['X-Session-Id'] = getSessionId();
+
+  const token = localStorage.getItem(ACCESS_TOKEN_KEY);
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
 
-// Generate a session ID for anonymous users
-const getSessionId = (): string => {
-  let sessionId = localStorage.getItem('wordigo_session_id');
-  if (!sessionId) {
-    sessionId = `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-    localStorage.setItem('wordigo_session_id', sessionId);
+// Access tokens are short-lived. When one is rejected, get a new one with the
+// refresh cookie and repeat the request once. Concurrent failures share a
+// single refresh call.
+let refreshInFlight: Promise<string | null> | null = null;
+
+const refreshAccessToken = (): Promise<string | null> => {
+  if (!refreshInFlight) {
+    refreshInFlight = axios
+      .post(`${API_URL}/auth/refresh`, {}, { withCredentials: true })
+      .then((response) => {
+        const token: string | undefined = response.data?.data?.accessToken;
+        if (!token) return null;
+        localStorage.setItem(ACCESS_TOKEN_KEY, token);
+        return token;
+      })
+      .catch(() => null)
+      .finally(() => {
+        refreshInFlight = null;
+      });
   }
-  return sessionId;
+  return refreshInFlight;
 };
 
-// Legacy API functions
+type RetriableConfig = InternalAxiosRequestConfig & { _retried?: boolean };
 
-export const getWord = async (gameId?: number): Promise<WordResponse> => {
-  console.log('API Request: GET /word', gameId ? `(gameId: ${gameId})` : '');
-  const response = await api.get('/word', {
-    params: gameId ? { gameId } : {},
-  });
-  return response.data.data;
-};
+api.interceptors.response.use(undefined, async (error) => {
+  const original = error.config as RetriableConfig | undefined;
+  const hadToken = !!localStorage.getItem(ACCESS_TOKEN_KEY);
 
-export const submitAnswer = async (data: {
-  historyId: number;
-  gameId: number;
-  selectedSenseId: number;
-  correctSenseId: number;
-  timeRemaining: number;
-}): Promise<AnswerResponse> => {
-  console.log('API Request: POST /game/answer');
-  try {
-    const response = await api.post('/game/answer', data);
-    return response.data.data;
-  } catch (error) {
-    console.error('API Response Error:', error);
+  if (error.response?.status !== 401 || !original || original._retried || !hadToken) {
     throw error;
   }
-};
 
-// New game format API functions
+  original._retried = true;
+  const token = await refreshAccessToken();
+
+  if (!token) {
+    // The login has expired for good: carry on as a guest
+    localStorage.removeItem(ACCESS_TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+    window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+    delete (original.headers as Record<string, unknown>).Authorization;
+  }
+
+  // The request interceptor attaches the new token (or none, for a guest)
+  return api(original);
+});
+
+// Game API
 
 export const getDifficultyPresets = async (): Promise<DifficultyPreset[]> => {
-  console.log('API Request: GET /game/presets');
   const response = await api.get('/game/presets');
   return response.data.data;
 };
 
-export const startGame = async (difficulty: string, timerEnabled: boolean = true, userId?: number): Promise<StartGameResponse> => {
-  console.log('API Request: POST /game/start', { difficulty, timerEnabled, userId });
+/** Start a game. The server attributes it to the logged-in user, if any. */
+export const startGame = async (difficulty: string, timerEnabled: boolean = true): Promise<StartGameResponse> => {
   const response = await api.post('/game/start', {
     difficulty,
     sessionId: getSessionId(),
     timerEnabled,
-    userId,
   });
   return response.data.data;
 };
 
-export const createWordHistory = async (data: {
-  gameId: number;
-  correctSenseId: number;
-  wrongSenseIds: number[];
-  defOrder: number;
-  timeLimit: number;
-}): Promise<{ historyId: number }> => {
-  console.log('API Request: POST /game/create-word-history');
-  try {
-    const response = await api.post('/game/create-word-history', data);
-    return response.data.data;
-  } catch (error) {
-    console.error('API Response Error:', error);
-    throw error;
-  }
-};
-
+/** Send the player's choice for a word. The server decides whether it is correct. */
 export const submitWordAnswer = async (data: {
   gameId: number;
   historyId: number;
   selectedSenseId: number;
-  correctSenseId: number;
   hintsUsed?: number;
   divulged?: boolean;
 }): Promise<SubmitWordResponse> => {
-  console.log('API Request: POST /game/submit-word');
-  try {
-    const response = await api.post('/game/submit-word', data);
-    return response.data.data;
-  } catch (error) {
-    console.error('API Response Error:', error);
-    throw error;
-  }
+  const response = await api.post('/game/submit-word', data);
+  return response.data.data;
 };
 
 export const completeGame = async (data: {
   gameId: number;
   timeRemaining: number;
-  reason?: 'completed' | 'timeout' | 'strikes';
+  reason?: CompleteReason;
 }): Promise<CompleteGameResponse> => {
-  console.log('API Request: POST /game/complete');
+  const response = await api.post('/game/complete', data);
+  return response.data.data;
+};
+
+/**
+ * Bank a game's score as the page is going away (tab closed, browser back).
+ * Uses a keepalive request so the browser still sends it during unload; there
+ * is nobody left to read the reply, so failures are ignored.
+ */
+export const completeGameOnExit = (gameId: number): void => {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Session-Id': getSessionId(),
+  };
+  const token = localStorage.getItem(ACCESS_TOKEN_KEY);
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   try {
-    const response = await api.post('/game/complete', data);
-    return response.data.data;
-  } catch (error) {
-    console.error('API Response Error:', error);
-    throw error;
+    void fetch(`${API_URL}/game/complete`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      keepalive: true,
+      body: JSON.stringify({ gameId, timeRemaining: 0, reason: 'quit' }),
+    }).catch(() => undefined);
+  } catch {
+    // Nothing useful to do while the page is unloading
   }
 };
 
@@ -139,14 +170,24 @@ export const fetchNextBatch = async (data: {
   gameId: number;
   batchSize?: number;
 }): Promise<FetchNextBatchResponse> => {
-  console.log('API Request: POST /game/fetch-next-batch', data);
-  try {
-    const response = await api.post('/game/fetch-next-batch', data);
-    return response.data.data;
-  } catch (error) {
-    console.error('API Response Error:', error);
-    throw error;
-  }
+  const response = await api.post('/game/fetch-next-batch', data);
+  return response.data.data;
+};
+
+// Account API
+
+export type CurrentUser = {
+  id: number;
+  email: string;
+  username: string;
+  name?: string;
+  profilePicture?: string;
+  total_points_all_time?: number;
+}
+
+export const getCurrentUser = async (): Promise<CurrentUser> => {
+  const response = await api.get('/auth/me');
+  return response.data.data;
 };
 
 // User Preferences API
@@ -176,7 +217,6 @@ export type Category = {
 }
 
 export const getUserPreferences = async (userId: number): Promise<UserPreferences> => {
-  console.log('API Request: GET /preferences/:userId', userId);
   const response = await api.get(`/preferences/${userId}`);
   return response.data.data;
 };
@@ -185,13 +225,11 @@ export const updateUserPreferences = async (
   userId: number,
   preferences: Partial<UserPreferences>
 ): Promise<UserPreferences> => {
-  console.log('API Request: PUT /preferences/:userId', userId, preferences);
   const response = await api.put(`/preferences/${userId}`, preferences);
   return response.data.data;
 };
 
 export const getAvailableCategories = async (): Promise<Category[]> => {
-  console.log('API Request: GET /preferences/categories');
   const response = await api.get('/preferences/categories?mode=simple');
   // New API returns { mode, categories } wrapper
   return response.data.data.categories;
@@ -199,17 +237,12 @@ export const getAvailableCategories = async (): Promise<Category[]> => {
 
 // Game History API
 
+/** The logged-in player's own finished games. */
 export const getGameHistory = async (
-  userId?: number,
   page: number = 1,
   limit: number = 10
 ): Promise<GameHistoryResponse> => {
-  console.log('API Request: GET /history/detailed', { userId, page, limit });
-  const params: any = { page, limit };
-  if (userId) {
-    params.userId = userId;
-  }
-  const response = await api.get('/history/detailed', { params });
+  const response = await api.get('/history/detailed', { params: { page, limit } });
   return response.data.data;
 };
 
@@ -240,15 +273,8 @@ export interface WordLookupResponse {
   };
 }
 
-export const lookupWord = async (
-  word: string,
-  userId?: number
-): Promise<WordLookupResponse> => {
-  console.log('API Request: GET /word-lookup/:word', { word, userId });
-  const params: any = {};
-  if (userId) {
-    params.userId = userId;
-  }
-  const response = await api.get(`/word-lookup/${encodeURIComponent(word)}`, { params });
+/** Look up a word. A logged-in player also gets their own history with it. */
+export const lookupWord = async (word: string): Promise<WordLookupResponse> => {
+  const response = await api.get(`/word-lookup/${encodeURIComponent(word)}`);
   return response.data.data;
 };
