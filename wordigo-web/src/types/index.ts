@@ -11,48 +11,37 @@ export interface DifficultyPreset {
   isActive: boolean;
 }
 
+/**
+ * A question as the server sends it. Which definition is right is not part of
+ * it: the server says so only in its reply to an answer.
+ */
 export interface PreloadedWord {
-  correctWord: {
-    senseid: number;
-    word: string;
-    goodDefinition: string;
-    strategy: string;
-    def_avg_read_score_band?: number | null;
-    difficulty_band?: number | null;
-    overall_difficulty_score?: number | null;
-    word_in_definition?: boolean | null;
-    simpleCategory?: string | null;
-    pos?: string;
-    posName?: string;
-    pronunciation?: {
-      ipa: string;
-      syllables: string[];
-      syllableCount: number;
-      formattedSyllables: string;
-    };
-  };
-  wrongWords: Array<{
-    senseid: number;
-    word: string;
-    badDefinition: string;
-    strategy: string;
-    def_avg_read_score_band?: number | null;
-    difficulty_band?: number | null;
-    overall_difficulty_score?: number | null;
-    word_in_definition?: boolean | null;
-    simpleCategory?: string | null;
-    pos?: string;
-    posName?: string;
-    pronunciation?: {
-      ipa: string;
-      syllables: string[];
-      syllableCount: number;
-      formattedSyllables: string;
-    };
-  }>;
-  defOrder: number;
-  timer: number;
   historyId: number;
+  word: string;
+  pos?: string;
+  posName?: string;
+  pronunciation?: {
+    ipa: string;
+    syllables: string[];
+    syllableCount: number;
+    formattedSyllables: string;
+  };
+  /** The four definitions, in the order to show them. Referred to by position (0-3). */
+  definitions: string[];
+  timer: number;
+}
+
+/** The dictionary entry behind one definition, shown by "divulge". */
+export interface OptionDetail {
+  word: string;
+  pos?: string;
+  posName?: string;
+  ipa?: string;
+  syllables?: string[];
+  simpleCategory?: string | null;
+  strategy?: string;
+  difficultyBand?: number | null;
+  overallDifficultyScore?: number | null;
 }
 
 export interface StartGameResponse {
@@ -67,6 +56,8 @@ export interface StartGameResponse {
 
 export interface SubmitWordResponse {
   correct: boolean;           // Decided by the server
+  correctIndex: number;       // Position of the right definition
+  selectedIndex: number;      // Position of the answer the server has on record
   strikes: number;
   gameOver: boolean;
   reason?: 'strikes' | 'timeout';
@@ -74,6 +65,15 @@ export interface SubmitWordResponse {
   hintsRemaining: number;     // Updated hint count after this answer
   sessionScore: number;       // Running total score for the game
   gameResults?: CompleteGameResponse; // Present when this answer ended the game
+}
+
+export interface WinnowResponse {
+  removedIndex: number;       // Position of the wrong definition that was ruled out
+  hintsRemaining: number;
+}
+
+export interface DivulgeResponse {
+  options: OptionDetail[];    // One per definition, in display order
 }
 
 export type CompleteReason = 'completed' | 'timeout' | 'strikes' | 'quit';

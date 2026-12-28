@@ -47,14 +47,18 @@ function GameScreen({
     engine,
     currentWord,
     selectedDefinition,
+    correctIndex,
     showResult,
     strikes,
     currentWordIndex,
     totalWords,
     isLoading,
     error,
+    answerError,
     hintsRemaining,
     sessionScore,
+    winnowedIndices,
+    optionDetails,
     handleSelectDefinition,
     handleNextWord,
     handleWinnowClick,
@@ -63,10 +67,8 @@ function GameScreen({
   } = useGameEngine();
 
   const [showMenu, setShowMenu] = useState(false);
-  const [showMetadata, setShowMetadata] = useState(false);
   const [timerEnabled, setTimerEnabled] = useState(useTimer);
   const [initialTimeLimit, setInitialTimeLimit] = useState(180);
-  const [winnowedIndices, setWinnowedIndices] = useState<number[]>([]);
   const [lastPointsEarned, setLastPointsEarned] = useState<number>(0);
   const [allTimeScore, setAllTimeScore] = useState<number>(0);
   const [isExiting, setIsExiting] = useState(false);
@@ -149,28 +151,19 @@ function GameScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, userId, difficulty, useTimer]);
 
-  // Handle answer selection
-  const handleAnswer = async (senseId: number) => {
+  // Handle answer selection: `index` is the position of the chosen definition
+  const handleAnswer = async (index: number) => {
     if (selectedDefinition !== null || !currentWord || !engine) return;
 
-    await handleSelectDefinition(senseId, timer.timeRemaining);
-
-    // Reset winnowed definitions when answer is selected
-    setWinnowedIndices([]);
+    // The server says whether it was right. Null means it could not be
+    // reached; the word stays open and a message is shown.
+    const result = await handleSelectDefinition(index, timer.timeRemaining);
+    if (!result) return;
 
     // Check if game ended
     if (engine.state.isComplete && engine.state.gameResults) {
       timer.stop();
       onGameComplete(engine.state.gameResults);
-      return;
-    }
-
-    // For endless mode, reset timer on correct answer
-    if (mode === 'endless' && selectedDefinition === currentWord.correctWord.senseid) {
-      const isCorrect = senseId === currentWord.correctWord.senseid;
-      if (isCorrect) {
-        timer.setTime(180); // Reset to 3 minutes
-      }
     }
   };
 
@@ -186,9 +179,8 @@ function GameScreen({
       return;
     }
 
-    // Reset metadata visibility, winnowed definitions, and points earned display when moving to next word
-    setShowMetadata(false);
-    setWinnowedIndices([]);
+    // Reset the points earned display when moving to next word (the hook
+    // clears the word's own state: selection, hints, divulged entries)
     setLastPointsEarned(0);
     handleNextWord();
   };
@@ -244,48 +236,8 @@ function GameScreen({
     );
   }
 
-  // Handle winnow - remove a random wrong definition
-  const handleWinnow = () => {
-    if (!currentWord || winnowedIndices.length >= 3 || hintsRemaining <= 0) return;
-
-    // Call the hook to track hint usage
-    handleWinnowClick();
-
-    // Create array of all 4 definitions
-    const definitions = [
-      { isCorrect: true, index: 0 },
-      ...currentWord.wrongWords.map((_, i) => ({ isCorrect: false, index: i + 1 })),
-    ];
-
-    // Shuffle based on defOrder to match displayed order
-    const shuffled = [...definitions];
-    const correctDef = shuffled.shift()!;
-    shuffled.splice(currentWord.defOrder, 0, correctDef);
-
-    // Find indices of wrong definitions that haven't been winnowed
-    const availableWrongIndices = shuffled
-      .map((def, index) => ({ ...def, displayIndex: index }))
-      .filter(def => !def.isCorrect && !winnowedIndices.includes(def.displayIndex))
-      .map(def => def.displayIndex);
-
-    if (availableWrongIndices.length === 0) return;
-
-    // Pick a random wrong definition to winnow
-    const randomIndex = Math.floor(Math.random() * availableWrongIndices.length);
-    const indexToWinnow = availableWrongIndices[randomIndex];
-
-    setWinnowedIndices([...winnowedIndices, indexToWinnow]);
-  };
-
-  const handleToggleMetadata = () => {
-    if (!showMetadata) {
-      // Call the hook to track divulge usage
-      handleDivulgeClick();
-    }
-    // Reset winnowed definitions when divulge is clicked
-    setWinnowedIndices([]);
-    setShowMetadata(!showMetadata);
-  };
+  // The entries behind the definitions are on show once the server has sent them
+  const showMetadata = optionDetails !== null;
 
   return (
     <div className="app">
@@ -312,78 +264,44 @@ function GameScreen({
       <div className="game-container">
         <div key={currentWordIndex}>
           <WordDisplay
-            word={currentWord.correctWord.word}
-            pos={currentWord.correctWord.pos}
-            pronunciation={currentWord.correctWord.pronunciation}
+            word={currentWord.word}
+            pos={currentWord.pos}
+            pronunciation={currentWord.pronunciation}
           />
 
           <div className="definitions-container">
-            {(() => {
-              // Create array of all 4 definitions with metadata
-              const definitions = [
-                {
-                  text: currentWord.correctWord.goodDefinition,
-                  senseId: currentWord.correctWord.senseid,
-                  isCorrect: true,
-                  strategy: currentWord.correctWord.strategy,
-                  difficultyBand: currentWord.correctWord.difficulty_band,
-                  overallDifficultyScore: currentWord.correctWord.overall_difficulty_score,
-                  wordInDefinition: currentWord.correctWord.word_in_definition,
-                  simpleCategory: currentWord.correctWord.simpleCategory,
-                  word: currentWord.correctWord.word,
-                  syllables: currentWord.correctWord.pronunciation?.syllables,
-                  pos: currentWord.correctWord.pos,
-                  posName: currentWord.correctWord.posName,
-                  ipa: currentWord.correctWord.pronunciation?.ipa,
-                },
-                ...currentWord.wrongWords.map((w) => ({
-                  text: w.badDefinition,
-                  senseId: w.senseid,
-                  isCorrect: false,
-                  strategy: w.strategy,
-                  difficultyBand: w.difficulty_band,
-                  overallDifficultyScore: w.overall_difficulty_score,
-                  wordInDefinition: w.word_in_definition,
-                  simpleCategory: w.simpleCategory,
-                  word: w.word,
-                  syllables: w.pronunciation?.syllables,
-                  pos: w.pos,
-                  posName: w.posName,
-                  ipa: w.pronunciation?.ipa,
-                })),
-              ];
+            {currentWord.definitions.map((definition, index) => {
+              // Which word a definition really belongs to is only known once
+              // the player has asked the server to divulge it
+              const detail = optionDetails?.[index];
 
-              // Shuffle definitions based on defOrder
-              const shuffled = [...definitions];
-              const correctDef = shuffled.shift()!;
-              shuffled.splice(currentWord.defOrder, 0, correctDef);
-
-              return shuffled.map((def, index) => (
+              return (
                 <DefinitionButton
                   key={index}
-                  definition={def.text}
-                  onClick={() => handleAnswer(def.senseId)}
-                  isSelected={selectedDefinition === def.senseId}
-                  isCorrect={showResult && def.isCorrect}
-                  isIncorrect={
-                    showResult && selectedDefinition === def.senseId && !def.isCorrect
-                  }
-                  disabled={showResult}
-                  strategy={def.strategy}
-                  difficultyBand={def.difficultyBand}
-                  overallDifficultyScore={def.overallDifficultyScore}
-                  wordInDefinition={def.wordInDefinition}
-                  simpleCategory={def.simpleCategory}
-                  word={def.word}
-                  syllables={def.syllables}
-                  pos={def.pos}
-                  posName={def.posName}
-                  ipa={def.ipa}
+                  definition={definition}
+                  onClick={() => handleAnswer(index)}
+                  isSelected={selectedDefinition === index}
+                  isCorrect={showResult && correctIndex === index}
+                  isIncorrect={showResult && selectedDefinition === index && correctIndex !== index}
+                  disabled={showResult || selectedDefinition !== null}
+                  strategy={detail?.strategy}
+                  difficultyBand={detail?.difficultyBand}
+                  overallDifficultyScore={detail?.overallDifficultyScore}
+                  simpleCategory={detail?.simpleCategory}
+                  word={detail?.word}
+                  syllables={detail?.syllables}
+                  pos={detail?.pos}
+                  posName={detail?.posName}
+                  ipa={detail?.ipa}
                   showMetadata={showMetadata}
                   isWinnowed={winnowedIndices.includes(index)}
                 />
-              ));
-            })()}
+              );
+            })}
+
+            {answerError && (
+              <p className="answer-error" role="alert">{answerError}</p>
+            )}
 
             {/* Next Word button for endless mode - only show after answer selected */}
             {mode === 'endless' && showResult && (
@@ -412,9 +330,9 @@ function GameScreen({
         currentWord={currentWordIndex + 1}
         totalWords={mode === 'endless' ? undefined : totalWords}
         showMetadata={showMetadata}
-        onToggleMetadata={handleToggleMetadata}
-        onWinnow={handleWinnow}
-        winnowDisabled={winnowedIndices.length >= 3 || showResult || hintsRemaining === 0}
+        onToggleMetadata={handleDivulgeClick}
+        onWinnow={handleWinnowClick}
+        winnowDisabled={winnowedIndices.length >= 3 || selectedDefinition !== null || hintsRemaining === 0}
       />
 
       {/* Global Menu Overlay */}
