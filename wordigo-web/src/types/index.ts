@@ -1,28 +1,4 @@
-export interface WordResponse {
-  correctWord: {
-    senseid: number;
-    word: string;
-    definition: string;
-  };
-  wrongWord: {
-    senseid: number;
-    word: string;
-    definition: string;
-  };
-  historyId: number;
-  gameId: number;
-  defOrder: number;
-  timer: number;
-  strikes: number;
-}
-
-export interface AnswerResponse {
-  correct: boolean;
-  strikes: number;
-  gameOver: boolean;
-}
-
-// New game format types
+// Game types
 
 export interface DifficultyPreset {
   id: number;
@@ -85,26 +61,31 @@ export interface StartGameResponse {
   totalWords: number;
   timeLimit: number;
   timerEnabled: boolean;
+  hintsRemaining: number;     // Hints the player starts with (0 for guests)
   words: PreloadedWord[];
 }
 
 export interface SubmitWordResponse {
-  correct: boolean;
+  correct: boolean;           // Decided by the server
   strikes: number;
   gameOver: boolean;
   reason?: 'strikes' | 'timeout';
   pointsEarned: number;       // Points earned for this word
   hintsRemaining: number;     // Updated hint count after this answer
   sessionScore: number;       // Running total score for the game
+  gameResults?: CompleteGameResponse; // Present when this answer ended the game
 }
+
+export type CompleteReason = 'completed' | 'timeout' | 'strikes' | 'quit';
 
 export interface CompleteGameResponse {
   finalScore: number;
-  sessionScore: number;          // Session score (same as finalScore with new system)
+  sessionScore: number;          // Same as finalScore
   correctWords: number;
-  totalWords: number;
-  timeBonus: number;             // Deprecated: kept for backward compatibility
-  wordPoints: number;            // Deprecated: kept for backward compatibility
+  wordsCompleted: number;        // Words the player actually answered
+  totalWords: number;            // Words issued for the game (answered or not)
+  strikes: number;
+  reason: CompleteReason;
   totalPointsAllTime?: number;   // Only for logged-in users
 }
 

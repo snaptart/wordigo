@@ -4,7 +4,7 @@
  * Core authentication logic: registration, login, token management
  */
 
-import { PrismaClient } from '@prisma/client';
+import prisma from '../utils/prisma';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import {
@@ -19,7 +19,6 @@ import {
   verifyRefreshToken
 } from '../utils/jwt';
 
-const prisma = new PrismaClient();
 const SALT_ROUNDS = 10;
 
 /**

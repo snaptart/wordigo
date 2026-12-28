@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { useGameEngine, type GameMode } from '../hooks/useGameEngine';
 import { useTimer as useGameTimer } from '../hooks/useTimer';
+import { completeGameOnExit, getCurrentUser } from '../services/api';
 import type { CompleteGameResponse } from '../types/index';
 import WordDisplay from './WordDisplay';
 import DefinitionButton from './DefinitionButton';
@@ -68,8 +69,10 @@ function GameScreen({
   const [winnowedIndices, setWinnowedIndices] = useState<number[]>([]);
   const [lastPointsEarned, setLastPointsEarned] = useState<number>(0);
   const [allTimeScore, setAllTimeScore] = useState<number>(0);
+  const [isExiting, setIsExiting] = useState(false);
   const hasStartedGame = useRef(false);
   const previousSessionScore = useRef(sessionScore);
+  const engineRef = useRef(engine);
 
   const handleTimeout = async () => {
     if (engine) {
@@ -83,14 +86,33 @@ function GameScreen({
 
   // Track points earned from session score changes
   useEffect(() => {
-    console.log('Session score changed:', sessionScore, 'Previous:', previousSessionScore.current);
     if (sessionScore > previousSessionScore.current) {
-      const pointsEarned = sessionScore - previousSessionScore.current;
-      console.log('Points earned this word:', pointsEarned);
-      setLastPointsEarned(pointsEarned);
+      setLastPointsEarned(sessionScore - previousSessionScore.current);
     }
     previousSessionScore.current = sessionScore;
   }, [sessionScore]);
+
+  // Safety net: if the player leaves mid-run without using the exit button
+  // (browser back, closing the tab, navigating away), bank the score anyway.
+  // The server ignores this if the game has already been closed.
+  useEffect(() => {
+    engineRef.current = engine;
+  }, [engine]);
+
+  useEffect(() => {
+    const bankUnfinishedGame = () => {
+      const current = engineRef.current;
+      if (current && !current.state.isComplete) {
+        completeGameOnExit(current.id);
+      }
+    };
+
+    window.addEventListener('pagehide', bankUnfinishedGame);
+    return () => {
+      window.removeEventListener('pagehide', bankUnfinishedGame);
+      bankUnfinishedGame();
+    };
+  }, []);
 
   // Fetch all-time score for logged-in users
   useEffect(() => {
@@ -98,18 +120,8 @@ function GameScreen({
       if (!isGuest && user) {
         try {
           // Fetch user data from backend to get total_points_all_time
-          const token = localStorage.getItem('wordigo_access_token');
-          const response = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/auth/me`, {
-            headers: {
-              'Authorization': `Bearer ${token}`,
-              'Content-Type': 'application/json'
-            }
-          });
-          if (response.ok) {
-            const data = await response.json();
-            setAllTimeScore(data.data.total_points_all_time || 0);
-            console.log('[SCORING] Fetched all-time score:', data.data.total_points_all_time);
-          }
+          const currentUser = await getCurrentUser();
+          setAllTimeScore(currentUser.total_points_all_time || 0);
         } catch (error) {
           console.error('Failed to fetch all-time score:', error);
           setAllTimeScore(0);
@@ -169,7 +181,7 @@ function GameScreen({
     // Check if game is over (3 strikes)
     if (strikes >= 3) {
       timer.stop();
-      const results = await engine.handleTimeout(0);
+      const results = engine.state.gameResults ?? await engine.quit();
       onGameComplete(results);
       return;
     }
@@ -179,6 +191,32 @@ function GameScreen({
     setWinnowedIndices([]);
     setLastPointsEarned(0);
     handleNextWord();
+  };
+
+  // Leave the game. A run with at least one answer is banked and shown on the
+  // results screen; an untouched one just goes back to the start screen.
+  const handleExit = async () => {
+    if (isExiting) return;
+
+    if (!engine || engine.state.isComplete) {
+      onExit();
+      return;
+    }
+
+    setIsExiting(true);
+    timer.stop();
+
+    try {
+      const results = await engine.quit();
+      if (results.wordsCompleted > 0) {
+        onGameComplete(results);
+      } else {
+        onExit();
+      }
+    } catch (err) {
+      console.error('Failed to save the run on exit:', err);
+      onExit();
+    }
   };
 
   if (isLoading) {
@@ -253,7 +291,7 @@ function GameScreen({
     <div className="app">
       <header className="game-header">
         <div className="header-left">
-          <button className="back-button" onClick={onExit} aria-label="Exit game">
+          <button className="back-button" onClick={handleExit} disabled={isExiting} aria-label="End run and save score">
             ←
           </button>
         </div>

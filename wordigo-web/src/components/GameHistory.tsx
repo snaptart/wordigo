@@ -29,7 +29,7 @@ function GameHistory({ onBack, onMenuClick, userId }: GameHistoryProps) {
     setIsLoading(true);
     setError(null);
     try {
-      const response = await getGameHistory(userId, page, 10);
+      const response = await getGameHistory(page, 10);
       setGames(response.games);
       setCurrentPage(response.pagination.page);
       setTotalPages(response.pagination.totalPages);

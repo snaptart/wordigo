@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useCallback } from 'react';
 import { GameEngine } from '../game/GameEngine';
 import { EndlessMode } from '../game/EndlessMode';
 import { SprintMode } from '../game/SprintMode';
@@ -19,7 +19,7 @@ interface UseGameEngineResult {
   isLoading: boolean;
   error: string | null;
   isFetchingBatch: boolean;
-  hintsRemaining: number;           // NEW: Current hint count (3 for logged-in, 0 for guests)
+  hintsRemaining: number;           // Current hint count, as reported by the server (0 for guests)
   sessionScore: number;             // NEW: Running session score
   hintsUsedThisWord: number;        // NEW: Hints used on current word
   divulgedThisWord: boolean;        // NEW: Whether divulge was clicked
@@ -42,21 +42,12 @@ export function useGameEngine(): UseGameEngineResult {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isFetchingBatch, setIsFetchingBatch] = useState(false);
-  const lastProcessedIndex = useRef<number>(-1);
 
   // Scoring system state
   const [hintsRemaining, setHintsRemaining] = useState<number>(0);
   const [sessionScore, setSessionScore] = useState<number>(0);
   const [hintsUsedThisWord, setHintsUsedThisWord] = useState<number>(0);
   const [divulgedThisWord, setDivulgedThisWord] = useState<boolean>(false);
-
-  // Create history record when word is displayed
-  useEffect(() => {
-    if (engine && engine.currentWord && currentWordIndex !== lastProcessedIndex.current) {
-      lastProcessedIndex.current = currentWordIndex;
-      engine.createHistoryForCurrentWord();
-    }
-  }, [engine, currentWordIndex]);
 
   const startGame = useCallback(async (
     mode: GameMode,
@@ -77,13 +68,13 @@ export function useGameEngine(): UseGameEngineResult {
         try {
           const preferences = await getUserPreferences(userId);
           selectedDifficulty = preferences.defaultDifficulty;
-          console.log(`Using user's preferred difficulty: ${selectedDifficulty}`);
         } catch (err) {
           console.warn('Failed to load user preferences, using medium difficulty', err);
         }
       }
 
-      const gameData = await startGameAPI(selectedDifficulty, useTimer, userId);
+      // The server works out who is playing from the login token
+      const gameData = await startGameAPI(selectedDifficulty, useTimer);
 
       // Create appropriate game engine based on mode
       let gameEngine: GameEngine;
@@ -119,10 +110,9 @@ export function useGameEngine(): UseGameEngineResult {
       setSelectedDefinition(null);
       setShowResult(false);
       setIsLoading(false);
-      lastProcessedIndex.current = -1; // Reset tracking for new game
 
-      // Initialize scoring system
-      setHintsRemaining(userId ? 3 : 0);  // 3 hints for logged-in users, 0 for guests
+      // Initialize scoring system. The server owns the hint count.
+      setHintsRemaining(gameData.hintsRemaining ?? 0);
       setSessionScore(0);
       setHintsUsedThisWord(0);
       setDivulgedThisWord(false);
@@ -156,7 +146,6 @@ export function useGameEngine(): UseGameEngineResult {
       if (result.sessionScore !== undefined) {
         setSessionScore(result.sessionScore);
         setHintsRemaining(result.hintsRemaining ?? 0);
-        console.log('Score updated:', result.sessionScore, 'Points earned:', result.pointsEarned);
       }
 
       if (result.shouldEndGame) {
@@ -214,7 +203,6 @@ export function useGameEngine(): UseGameEngineResult {
 
         engine.addWords(batchData.words);
         setTotalWords(engine.totalWords);
-        console.log(`Fetched ${batchData.totalFetched} more words for endless mode`);
       } catch (err) {
         console.error('Failed to fetch next batch of words', err);
       } finally {
@@ -239,8 +227,8 @@ export function useGameEngine(): UseGameEngineResult {
   const resetGame = useCallback(async () => {
     if (engine && !engine.state.isComplete) {
       try {
-        // Complete game on server to cleanup
-        await engine.handleTimeout(0);
+        // Bank the score earned so far
+        await engine.quit();
       } catch (err) {
         console.error('Failed to cleanup game on reset:', err);
       }

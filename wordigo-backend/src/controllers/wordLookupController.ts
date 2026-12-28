@@ -40,9 +40,9 @@ export interface WordLookupResponse {
 export async function getWordLookup(req: Request, res: Response) {
   try {
     const { word } = req.params;
-    const userId = req.query.userId ? parseInt(req.query.userId as string) : undefined;
-
-    console.log('Word lookup request:', { word, userId });
+    // A player's history with the word is only shown to that player, so the
+    // user comes from their token (optionalAuth), never from the query string
+    const userId = req.user?.userId;
 
     if (!word || word.trim().length === 0) {
       return res.status(400).json({

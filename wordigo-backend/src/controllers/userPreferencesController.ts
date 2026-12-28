@@ -14,6 +14,20 @@ import categoryGroupService from '../services/categoryGroupService';
 import { ApiResponse, UpdatePreferencesRequest, CategoryMode } from '../types';
 
 /**
+ * Preferences are private: the id in the URL must be the logged-in user's own.
+ * Sends the 403 itself and returns false when it is not.
+ */
+function isOwnPreferences(req: Request, res: Response, userId: number): boolean {
+  if (req.user?.userId === userId) return true;
+
+  res.status(403).json({
+    success: false,
+    error: 'You can only access your own preferences'
+  } as ApiResponse<null>);
+  return false;
+}
+
+/**
  * GET /api/preferences/:userId
  * Get user preferences
  */
@@ -27,6 +41,8 @@ export async function getPreferences(req: Request, res: Response) {
         error: 'Invalid user ID'
       } as ApiResponse<null>);
     }
+
+    if (!isOwnPreferences(req, res, userId)) return;
 
     const preferences = await getUserPreferences(userId);
 
@@ -58,6 +74,8 @@ export async function updatePreferences(req: Request, res: Response) {
         error: 'Invalid user ID'
       } as ApiResponse<null>);
     }
+
+    if (!isOwnPreferences(req, res, userId)) return;
 
     const updates: UpdatePreferencesRequest = req.body;
 

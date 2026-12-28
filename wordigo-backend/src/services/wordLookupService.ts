@@ -4,7 +4,7 @@
  * Handles word dictionary lookups with user history
  */
 
-import { PrismaClient } from '@prisma/client';
+import prisma from '../utils/prisma';
 import type { WordLookupResponse } from '../controllers/wordLookupController';
 import {
   parseSyllablesFromIPA,
@@ -16,7 +16,6 @@ import {
   formatEnglishSyllables
 } from '../utils/englishSyllabifier';
 
-const prisma = new PrismaClient();
 
 /**
  * Look up a word and return all its definitions, examples, and user history
@@ -210,6 +209,8 @@ export async function lookupWord(
           senseid: {
             in: sensesForWord,
           },
+          // Only words the player actually answered, not ones queued for a game
+          senseidSelected: { not: null },
         },
         orderBy: {
           createTs: 'desc',

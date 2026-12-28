@@ -1,5 +1,5 @@
-import type { PreloadedWord, CompleteGameResponse } from '../types/index';
-import { submitWordAnswer, completeGame, createWordHistory } from '../services/api';
+import type { PreloadedWord, CompleteGameResponse, CompleteReason } from '../types/index';
+import { submitWordAnswer, completeGame } from '../services/api';
 
 export interface AnswerResult {
   isCorrect: boolean;
@@ -21,6 +21,8 @@ export interface GameState {
   isComplete: boolean;
   gameResults: CompleteGameResponse | null;
 }
+
+const MAX_STRIKES = 3;
 
 export abstract class GameEngine {
   protected gameId: number;
@@ -51,7 +53,13 @@ export abstract class GameEngine {
   abstract getDelayBeforeAdvance(isCorrect: boolean): number;
   abstract shouldFetchMoreWords(): boolean;
 
-  // Core game logic
+  /**
+   * Submit the player's choice for the current word.
+   *
+   * The engine knows the answer (it has to, to show feedback instantly), but
+   * the server is the referee: it checks the choice against its own record
+   * and its strike count, score and hint count replace the local ones.
+   */
   async submitAnswer(
     senseId: number,
     timeRemaining: number,
@@ -63,42 +71,54 @@ export abstract class GameEngine {
       throw new Error('No current word available');
     }
 
-    const isCorrect = senseId === currentWord.correctWord.senseid;
+    let isCorrect = senseId === currentWord.correctWord.senseid;
+    const strikesBefore = this.strikes;
+    const correctBefore = this.correctCount;
 
-    // Update local state
-    if (!isCorrect) {
-      this.strikes++;
-    } else {
+    // Update local state right away so the UI can react without waiting
+    if (isCorrect) {
       this.correctCount++;
+    } else {
+      this.strikes++;
+    }
+
+    let scoringData: Pick<AnswerResult, 'pointsEarned' | 'hintsRemaining' | 'sessionScore'> = {};
+    let serverGameOver = false;
+    let serverResults: CompleteGameResponse | undefined;
+
+    try {
+      const result = await submitWordAnswer({
+        gameId: this.gameId,
+        historyId: currentWord.historyId,
+        selectedSenseId: senseId,
+        hintsUsed,
+        divulged,
+      });
+
+      // Take the server's verdict over the local guess
+      isCorrect = result.correct;
+      this.strikes = result.strikes;
+      this.correctCount = correctBefore + (result.correct ? 1 : 0);
+      serverGameOver = result.gameOver;
+      serverResults = result.gameResults;
+      scoringData = {
+        pointsEarned: result.pointsEarned,
+        hintsRemaining: result.hintsRemaining,
+        sessionScore: result.sessionScore,
+      };
+    } catch (err) {
+      // Keep playing on the local state; this answer was not recorded
+      console.error('Failed to submit answer', err);
+      this.strikes = isCorrect ? strikesBefore : strikesBefore + 1;
     }
 
     // Check if game should end
-    const shouldEndGame = this.strikes >= 3 && this.shouldEndGameOnStrikes();
+    const struckOut = this.strikes >= MAX_STRIKES && this.shouldEndGameOnStrikes();
 
-    // Submit answer to server (fire-and-forget for non-terminal states)
-    const submitPromise = submitWordAnswer({
-      gameId: this.gameId,
-      historyId: currentWord.historyId,
-      selectedSenseId: senseId,
-      correctSenseId: currentWord.correctWord.senseid,
-      hintsUsed,
-      divulged,
-    });
-
-    // If game is ending, wait for server confirmation
-    if (shouldEndGame) {
-      try {
-        const result = await submitPromise;
-        // Sync with server strike count if different
-        if (result.strikes !== this.strikes) {
-          this.strikes = result.strikes;
-        }
-      } catch (err) {
-        console.error('Failed to submit answer', err);
-      }
-
-      // Complete the game
-      const results = await this.completeGameOnServer(0, 'strikes');
+    if (serverGameOver || struckOut) {
+      // The server closes the game itself on the last strike and sends the
+      // results with the answer; only ask again if they did not arrive
+      const results = serverResults ?? await this.completeGameOnServer(0, 'strikes');
       this.gameResults = results;
       this.isComplete = true;
 
@@ -109,18 +129,13 @@ export abstract class GameEngine {
         shouldEndGame: true,
         shouldAdvance: false,
         gameResults: results,
+        ...scoringData,
       };
     }
 
     // Check if it's the last word (for non-endless modes)
     const isLastWord = this.currentWordIndex + 1 >= this.words.length;
     if (!this.shouldEndGameOnStrikes() && isLastWord) {
-      try {
-        await submitPromise;
-      } catch (err) {
-        console.error('Failed to submit answer', err);
-      }
-
       const results = await this.completeGameOnServer(timeRemaining, 'completed');
       this.gameResults = results;
       this.isComplete = true;
@@ -132,20 +147,8 @@ export abstract class GameEngine {
         shouldEndGame: true,
         shouldAdvance: false,
         gameResults: results,
+        ...scoringData,
       };
-    }
-
-    // For normal flow, wait for submit to get scoring data
-    let scoringData = {};
-    try {
-      const result = await submitPromise;
-      scoringData = {
-        pointsEarned: result.pointsEarned,
-        hintsRemaining: result.hintsRemaining,
-        sessionScore: result.sessionScore,
-      };
-    } catch (err) {
-      console.error('Failed to submit answer', err);
     }
 
     return {
@@ -159,7 +162,22 @@ export abstract class GameEngine {
   }
 
   async handleTimeout(timeRemaining: number = 0): Promise<CompleteGameResponse> {
-    const results = await this.completeGameOnServer(timeRemaining, 'timeout');
+    return this.finish(timeRemaining, 'timeout');
+  }
+
+  /**
+   * The player chose to stop. Banks the score earned so far.
+   */
+  async quit(): Promise<CompleteGameResponse> {
+    return this.finish(0, 'quit');
+  }
+
+  private async finish(timeRemaining: number, reason: CompleteReason): Promise<CompleteGameResponse> {
+    if (this.isComplete && this.gameResults) {
+      return this.gameResults;
+    }
+
+    const results = await this.completeGameOnServer(timeRemaining, reason);
     this.gameResults = results;
     this.isComplete = true;
     return results;
@@ -175,35 +193,9 @@ export abstract class GameEngine {
     this.words = [...this.words, ...newWords];
   }
 
-  async createHistoryForCurrentWord(): Promise<void> {
-    const currentWord = this.currentWord;
-    if (!currentWord || currentWord.historyId !== undefined) {
-      return;
-    }
-
-    try {
-      const wrongSenseIds = currentWord.wrongWords.map((w) => w.senseid);
-      const result = await createWordHistory({
-        gameId: this.gameId,
-        correctSenseId: currentWord.correctWord.senseid,
-        wrongSenseIds,
-        defOrder: currentWord.defOrder,
-        timeLimit: this.timeLimit,
-      });
-
-      // Update the word with historyId
-      this.words[this.currentWordIndex] = {
-        ...this.words[this.currentWordIndex],
-        historyId: result.historyId,
-      };
-    } catch (err) {
-      console.error('Failed to create history record:', err);
-    }
-  }
-
   private async completeGameOnServer(
     timeRemaining: number,
-    reason: 'completed' | 'timeout' | 'strikes'
+    reason: CompleteReason
   ): Promise<CompleteGameResponse> {
     return await completeGame({
       gameId: this.gameId,
