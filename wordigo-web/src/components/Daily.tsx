@@ -4,11 +4,17 @@ import PageHeader from './PageHeader';
 import ShareResult from './ShareResult';
 import { useAuth } from '../hooks/useAuth';
 import { useCountdown, formatWait } from '../hooks/useCountdown';
-import { getDailyStatus, getDailyLeaderboard } from '../services/api';
+import { getDailyStatus, getDailyLeaderboard, errorMessage } from '../services/api';
 import type { DailyStatus, Leaderboard } from '../types/index';
 import './Daily.css';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** Today and the six days before it, newest first, as day keys. */
+function earlierDays(today: string): string[] {
+  const start = new Date(`${today}T00:00:00Z`).getTime();
+  return Array.from({ length: 7 }, (_, back) => new Date(start - back * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
+}
 
 /** "29 December 2026" for "2026-12-29". */
 function formatDay(dateKey: string): string {
@@ -31,6 +37,9 @@ const Daily: React.FC = () => {
   const [nextAt, setNextAt] = useState<number | null>(null);
   // Bumped to load again: by "try again", and when the day turns over
   const [loadCount, setLoadCount] = useState(0);
+  // Which day's leaderboard is on show: today's, or an earlier day's (null is today)
+  const [boardDay, setBoardDay] = useState<string | null>(null);
+  const [boardNote, setBoardNote] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -46,17 +55,30 @@ const Daily: React.FC = () => {
         if (!cancelled) setLoadFailed(true);
       });
 
-    // The leaderboard is extra: the page works without it
-    getDailyLeaderboard()
-      .then(loaded => {
-        if (!cancelled) setBoard(loaded);
-      })
-      .catch(() => undefined);
-
     return () => {
       cancelled = true;
     };
   }, [loadCount]);
+
+  // The leaderboard is extra: the page works without it
+  useEffect(() => {
+    let cancelled = false;
+
+    getDailyLeaderboard(boardDay ?? undefined)
+      .then(loaded => {
+        if (cancelled) return;
+        setBoard(loaded);
+        setBoardNote(null);
+      })
+      .catch(err => {
+        // An earlier day's board can be part of the subscription
+        if (!cancelled) setBoardNote(errorMessage(err, "That day's leaderboard couldn't be loaded just now."));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loadCount, boardDay]);
 
   // At midnight UTC there is a new challenge: load it
   const secondsUntilNext = useCountdown(nextAt, () => setLoadCount(count => count + 1), 1000);
@@ -149,12 +171,31 @@ const Daily: React.FC = () => {
             <span className="entry-word entry-word-sub">lead·er·board</span>
             <span className="entry-pos">noun</span>
           </h2>
-          <span className="entry-def">: today's scores, best first</span>
+          <span className="entry-def">: {boardDay ? `the scores of ${formatDay(boardDay)}` : "today's scores"}, best first</span>
+
+          {status && (
+            <div className="daily-days" role="group" aria-label="Which day's leaderboard">
+              {earlierDays(status.date).map((day, index) => {
+                const selected = (boardDay ?? status.date) === day;
+                return (
+                  <button
+                    key={day}
+                    className={`text-button ${selected ? 'is-primary' : ''}`}
+                    aria-pressed={selected}
+                    onClick={() => setBoardDay(index === 0 ? null : day)}
+                  >
+                    {index === 0 ? 'today' : formatDay(day).replace(/ \d{4}$/, '')}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {boardNote && <p className="page-status is-error" role="alert">{boardNote}</p>}
 
           {!board ? (
             <span className="entry-note">{loadFailed ? "The leaderboard couldn't be loaded just now." : 'loading…'}</span>
           ) : board.entries.length === 0 ? (
-            <span className="entry-note">Nobody has finished today's challenge yet.</span>
+            <span className="entry-note">{boardDay ? 'Nobody with an account played that day.' : "Nobody has finished today's challenge yet."}</span>
           ) : (
             <>
               <table className="leaderboard">

@@ -13,6 +13,8 @@ interface StrikeCounterProps {
   winnowDisabled?: boolean;
   /** Placement has no strikes: its dots are left out */
   showStrikes?: boolean;
+  /** The strikes that end the game: three, or four with a spare one */
+  strikeLimit?: number;
 }
 
 export default function StrikeCounter({
@@ -26,6 +28,7 @@ export default function StrikeCounter({
   onWinnow,
   winnowDisabled,
   showStrikes = true,
+  strikeLimit = 3,
 }: StrikeCounterProps) {
   return (
     <div className="strike-counter">
@@ -71,8 +74,8 @@ export default function StrikeCounter({
         )}
         {/* Strike dots (red) */}
         {showStrikes && (
-          <div className="strike-dots" role="img" aria-label={`${strikes} of 3 strikes`}>
-            {[0, 1, 2].map((index) => (
+          <div className="strike-dots" role="img" aria-label={`${strikes} of ${strikeLimit} strikes`}>
+            {Array.from({ length: strikeLimit }, (_, index) => index).map((index) => (
               <div
                 key={index}
                 className={`strike-dot ${index < strikes ? 'active' : ''}`}

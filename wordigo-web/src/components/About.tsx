@@ -47,6 +47,21 @@ const About: React.FC = () => (
             </a>
             , Carnegie Mellon University.
           </p>
+          <p>
+            WordNet 3.0 Copyright 2006 by Princeton University. All rights reserved. It is provided
+            “as is”, and Princeton University makes no representations or warranties, express or
+            implied. This game is not endorsed by Princeton University.
+          </p>
+          <p>
+            The Carnegie Mellon Pronouncing Dictionary is Copyright 1993–2015 Carnegie Mellon
+            University, and is used here with thanks to the many volunteers who built it. The
+            phonetic (IPA) transcriptions are from the ipa-dict project (MIT licence, © 2016
+            dohliam), which builds on cmudict-ipa (MIT licence, © 2016 Lingliang Zhang) and
+            syllabify (© 2012–2013 Kyle Gorman).
+          </p>
+          <p>
+            The full notices are in the file THIRD_PARTY_NOTICES.md that comes with the game's source.
+          </p>
         </div>
       </section>
 

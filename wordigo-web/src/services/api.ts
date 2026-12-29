@@ -19,7 +19,10 @@ import type {
   Rank,
   PackSummary,
   Progress,
-  BoardPage
+  BoardPage,
+  PlanSummary,
+  ClassSummary,
+  ClassProgress
 } from '../types/index';
 
 const API_URL = import.meta.env.VITE_API_URL || '/api';
@@ -121,14 +124,29 @@ export interface Features {
   googleSignIn: boolean;
   /** The daily reminder can be switched on in Settings */
   dailyReminder: boolean;
+  /** There is something to buy */
+  payments: boolean;
+  /** One line from a sponsor is shown with results */
+  sponsorLine: boolean;
+  /** A spare strike is offered, once a game, beside the sponsor's line */
+  rewardedStrike: boolean;
 }
 
-export const NO_FEATURES: Features = { passwordReset: false, googleSignIn: false, dailyReminder: false };
+export const NO_FEATURES: Features = {
+  passwordReset: false,
+  googleSignIn: false,
+  dailyReminder: false,
+  payments: false,
+  sponsorLine: false,
+  rewardedStrike: false,
+};
 
 /** What a browser needs to use a feature that is on. Neither is a secret. */
 export interface PublicKeys {
   googleClientId?: string;
   pushPublicKey?: string;
+  /** The sponsor's line, when there is one: plain text and an optional link */
+  sponsor?: { text: string; url?: string };
 }
 
 interface Config {
@@ -333,6 +351,57 @@ export const getRanks = (): Promise<Rank[]> => {
 export const getPacks = async (): Promise<PackSummary[]> => {
   const response = await api.get('/packs');
   return response.data.data.packs ?? [];
+};
+
+// The plan, checkout, classes, and the two things a game can be given
+
+/** The logged-in player's plan, what a subscription covers and what is for sale. */
+export const getPlan = async (): Promise<PlanSummary> => {
+  const response = await api.get('/plan');
+  return response.data.data;
+};
+
+/** Start a payment. Returns the address of the payment provider's page to send the player to. */
+export const startCheckout = async (product: 'subscription' | 'hints'): Promise<string> => {
+  const response = await api.post('/billing/checkout', { product });
+  return response.data.data.url;
+};
+
+export const getClasses = async (): Promise<ClassSummary[]> => {
+  const response = await api.get('/classes');
+  return response.data.data.classes;
+};
+
+export const createClass = async (name: string): Promise<ClassSummary> => {
+  const response = await api.post('/classes', { name });
+  return response.data.data.class;
+};
+
+export const joinClass = async (code: string): Promise<ClassSummary> => {
+  const response = await api.post('/classes/join', { code });
+  return response.data.data.class;
+};
+
+export const getClassProgress = async (classId: number): Promise<ClassProgress> => {
+  const response = await api.get(`/classes/${classId}`);
+  return response.data.data;
+};
+
+/** Delete a class (its teacher), or with 'membership' leave it (a member). */
+export const removeClass = async (classId: number, what?: 'membership'): Promise<void> => {
+  await api.delete(`/classes/${classId}${what ? `/${what}` : ''}`);
+};
+
+/** The sponsor slot's spare strike for a game. Returns the strikes that now end it. */
+export const takeExtraStrike = async (gameId: number): Promise<number> => {
+  const response = await api.post('/game/extra-strike', { gameId });
+  return response.data.data.strikeLimit;
+};
+
+/** Spend a hint credit to put a hint back in hand. */
+export const spendHintCredit = async (gameId: number): Promise<{ hintsRemaining: number; hintCredits: number }> => {
+  const response = await api.post('/game/hint-credit', { gameId });
+  return response.data.data;
 };
 
 // Progress, leaderboards and the reminder

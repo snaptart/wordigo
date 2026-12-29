@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import { useFeatures } from '../hooks/useFeatures';
 import './Menu.css';
 
 interface MenuProps {
@@ -9,12 +10,15 @@ interface MenuProps {
 }
 
 /** Every page the menu leads to, in order. Defined once, here. */
-const MENU_ITEMS: Array<{ label: string; path: string; needsAccount?: boolean }> = [
+const MENU_ITEMS: Array<{ label: string; path: string; needsAccount?: boolean; needsPayments?: boolean }> = [
   { label: 'pro·file', path: '/profile', needsAccount: true },
   { label: 'lex·i·con', path: '/lexicon' },
   { label: 'prog·ress', path: '/progress' },
   { label: 'lead·er·boards', path: '/leaderboards' },
   { label: 'game his·to·ry', path: '/history', needsAccount: true },
+  { label: 'class·es', path: '/classes', needsAccount: true },
+  // Only when there is something to buy
+  { label: 'sub·scrip·tion', path: '/plan', needsAccount: true, needsPayments: true },
   { label: 'word look·up', path: '/lookup' },
   { label: 'set·tings', path: '/settings' },
   { label: 'help & tu·to·ri·al', path: '/help' },
@@ -24,6 +28,7 @@ const MENU_ITEMS: Array<{ label: string; path: string; needsAccount?: boolean }>
 const Menu: React.FC<MenuProps> = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const { user, isGuest, logOut } = useAuth();
+  const features = useFeatures();
 
   const [shouldRender, setShouldRender] = useState(isOpen);
   const [isAnimating, setIsAnimating] = useState(false);
@@ -107,7 +112,7 @@ const Menu: React.FC<MenuProps> = ({ isOpen, onClose }) => {
         )}
 
         <nav className="menu-nav" aria-label="Pages">
-          {MENU_ITEMS.filter(item => !item.needsAccount || user).map(item => (
+          {MENU_ITEMS.filter(item => (!item.needsAccount || user) && (!item.needsPayments || features.payments)).map(item => (
             <button key={item.path} className="menu-item" onClick={() => go(item.path)}>
               <span className="menu-item-text">{item.label}</span>
             </button>

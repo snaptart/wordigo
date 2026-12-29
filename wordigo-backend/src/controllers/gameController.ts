@@ -18,6 +18,8 @@ import {
   fetchNextBatch,
   getCurrentGame,
   decideRisk,
+  grantExtraStrike,
+  useHintCredit,
   GAME_MODES,
   GameMode,
   GameError,
@@ -25,6 +27,7 @@ import {
   CompleteReason
 } from '../services/gameService';
 import { DailyError } from '../services/dailyService';
+import { PlanRequiredError } from '../services/planService';
 
 // What a client may say ended a game. Striking out is decided by the server alone,
 // and the server checks the rest against its own clock and record.
@@ -51,7 +54,7 @@ function getCaller(req: Request): GameCaller {
  * and a message that is safe to show; anything else is a 500.
  */
 function sendError(res: Response, error: unknown, fallbackMessage: string) {
-  if (error instanceof GameError || error instanceof DailyError) {
+  if (error instanceof GameError || error instanceof DailyError || error instanceof PlanRequiredError) {
     return res.status(error.status).json({
       success: false,
       error: error.message,
@@ -327,6 +330,28 @@ export async function risk(req: Request, res: Response) {
     });
   } catch (error) {
     sendError(res, error, 'Failed to settle the risk word');
+  }
+}
+
+/**
+ * POST /api/game/extra-strike   { gameId }
+ * POST /api/game/hint-credit    { gameId }
+ * The sponsor slot's spare strike, and spending a bought hint credit.
+ */
+export async function extraStrike(req: Request, res: Response) {
+  try {
+    const gameId = Number(req.body.gameId);
+    if (!Number.isInteger(gameId)) {
+      return res.status(400).json({ success: false, error: 'Missing required field: gameId' });
+    }
+
+    const result = req.path.endsWith('/hint-credit')
+      ? await useHintCredit({ gameId }, getCaller(req))
+      : await grantExtraStrike({ gameId }, getCaller(req));
+
+    res.json({ success: true, data: result });
+  } catch (error) {
+    sendError(res, error, 'Failed to change the game');
   }
 }
 

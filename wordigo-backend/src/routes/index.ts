@@ -12,6 +12,7 @@ import * as passwordResetController from '../controllers/passwordResetController
 import * as dailyController from '../controllers/dailyController';
 import * as playerController from '../controllers/playerController';
 import * as engagementController from '../controllers/engagementController';
+import * as commerceController from '../controllers/commerceController';
 import { requireAuth, optionalAuth } from '../middleware/auth';
 
 const router = Router();
@@ -54,6 +55,9 @@ router.post('/game/complete', optionalAuth, gameController.complete);
 router.post('/game/fetch-next-batch', optionalAuth, gameController.getNextBatch);
 // A risk word (a harder word for triple points): take it, or pass
 router.post('/game/risk', optionalAuth, gameController.risk);
+// The sponsor slot's spare strike (404 unless the slot is on), and spending a bought hint credit
+router.post('/game/extra-strike', optionalAuth, gameController.extraStrike);
+router.post('/game/hint-credit', requireAuth, gameController.extraStrike);
 
 // The daily challenge: where the caller stands with today's, and a day's
 // leaderboard. The game itself is played through the game routes (mode 'daily').
@@ -66,7 +70,20 @@ router.post('/vocabulary/estimate', optionalAuth, playerController.vocabulary);
 router.get('/placement', optionalAuth, playerController.placementStatus);
 router.get('/ranks', playerController.ranks);
 // Packs and themed runs: games with a word list of their own, started with mode 'pack'
-router.get('/packs', playerController.packs);
+router.get('/packs', optionalAuth, playerController.packs);
+
+// The plan, and checkout. Checkout and its webhook answer 404 until the payment keys are set.
+router.get('/plan', requireAuth, commerceController.plan);
+router.post('/billing/checkout', requireAuth, commerceController.checkout);
+router.post('/billing/webhook', commerceController.webhook);
+
+// Classes: a teacher makes one, players join by its code, the teacher sees how it is getting on
+router.get('/classes', requireAuth, commerceController.classes);
+router.post('/classes', requireAuth, commerceController.classCreate);
+router.post('/classes/join', requireAuth, commerceController.classJoin);
+router.get('/classes/:id', requireAuth, commerceController.classProgress);
+router.delete('/classes/:id', requireAuth, commerceController.classRemove);
+router.delete('/classes/:id/membership', requireAuth, commerceController.classRemove);
 
 // Personal bests and the streak calendar (an account's own), and the weekly and all-time leaderboards
 router.get('/progress', requireAuth, engagementController.progress);

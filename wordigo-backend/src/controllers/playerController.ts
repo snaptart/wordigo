@@ -86,9 +86,9 @@ export function ranks(_req: Request, res: Response) {
  * GET /api/packs
  * The packs and themed runs that can be started.
  */
-export async function packs(_req: Request, res: Response) {
+export async function packs(req: Request, res: Response) {
   try {
-    res.json({ success: true, data: { packs: await listPacks() } });
+    res.json({ success: true, data: { packs: await listPacks(req.user?.userId) } });
   } catch (error) {
     fail(res, error, 'Failed to load the packs');
   }

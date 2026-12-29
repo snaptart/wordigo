@@ -20,6 +20,8 @@ export const CORRECT_RESULT = 4;
 export interface GameSnapshot {
   /** Wrong answers so far */
   strikes: number;
+  /** Strikes that end the game: three, or four for a game granted a spare one. Default three. */
+  strikeLimit?: number;
   /** Winnow hints in hand (guests have none) */
   hintsRemaining: number;
   isGuest: boolean;
@@ -66,9 +68,10 @@ export interface AnswerOutcome {
 }
 
 export function applyAnswer(game: GameSnapshot, answer: AnswerFacts): AnswerOutcome {
+  const strikeLimit = Math.max(MAX_STRIKES, game.strikeLimit ?? MAX_STRIKES);
   const strikes = answer.correct
     ? Math.max(0, game.strikes)
-    : Math.min(Math.max(0, game.strikes) + 1, MAX_STRIKES);
+    : Math.min(Math.max(0, game.strikes) + 1, strikeLimit);
 
   const streak = nextStreak(game.streak, answer.correct, answer.divulged);
 
@@ -108,10 +111,11 @@ export function applyAnswer(game: GameSnapshot, answer: AnswerFacts): AnswerOutc
   }
 
   return {
-    result: answer.correct ? CORRECT_RESULT : strikes,
+    // A wrong answer is recorded as its strike number, never as high as the value that means "right"
+    result: answer.correct ? CORRECT_RESULT : Math.min(strikes, MAX_STRIKES),
     points,
     strikes,
-    struckOut: strikes >= MAX_STRIKES,
+    struckOut: strikes >= strikeLimit,
     streak,
     bestStreak: Math.max(game.bestStreak, streak),
     hintsRemaining,

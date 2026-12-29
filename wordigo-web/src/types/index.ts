@@ -111,6 +111,8 @@ export interface ResumableGame {
   serverNow?: string;
   /** For a pack: which one */
   packKey?: string | null;
+  /** The strikes that end this game: three, or four with a spare one */
+  strikeLimit?: number;
   words: PreloadedWord[];         // Issued and not yet answered, in order
 }
 
@@ -283,6 +285,47 @@ export interface PackSummary {
   source?: string;
   licence?: string;
   premium: boolean;
+  /** Needs a subscription the player does not have. Never true while the plan gate is off. */
+  locked?: boolean;
+}
+
+/** The player's plan, what a subscription covers, and what is for sale. */
+export interface PlanSummary {
+  plan: string;
+  active: boolean;
+  expiresAt: string | null;
+  hintCredits: number;
+  /** Whether anything is locked at all */
+  gateOn: boolean;
+  features: Array<{ feature: string; open: boolean }>;
+  onSale: Array<'subscription' | 'hints'>;
+  hintPackSize: number;
+}
+
+/** A class the player teaches or belongs to. */
+export interface ClassSummary {
+  id: number;
+  name: string;
+  role: string;
+  /** Only the teacher is given the code */
+  joinCode?: string;
+  members: number;
+}
+
+/** How a class is getting on, for its teacher. */
+export interface ClassProgress {
+  id: number;
+  name: string;
+  joinCode: string;
+  weekStart: string;
+  members: Array<{
+    username: string;
+    gamesThisWeek: number;
+    pointsThisWeek: number;
+    wordsMet: number;
+    wordsKnown: number;
+    lastPlayed: string | null;
+  }>;
 }
 
 // The daily challenge

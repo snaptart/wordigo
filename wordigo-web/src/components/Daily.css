@@ -19,6 +19,15 @@
   user-select: all;
 }
 
+/* Today and the days before it: which leaderboard to show */
+.daily-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+  margin-top: var(--spacing-2);
+  margin-left: calc(-1 * var(--spacing-3));
+}
+
 /* The leaderboard: a ruled table, like the rest of the page */
 .leaderboard {
   width: 100%;

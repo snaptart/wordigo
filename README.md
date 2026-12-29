@@ -30,6 +30,8 @@ There is no Redis, no WebSocket server and no Next.js; older documents in this r
 - **Progress and leaderboards.** `/progress` shows personal bests and a twelve-week calendar of days played (an account's from the server, a guest's from the device). `/leaderboards` has this week's points and points in all, for players with an account. Placement and review are practice and count for neither.
 - **Installable.** The app has a web manifest and a small service worker (`wordigo-web/public/sw.js`) that does not cache anything; it exists so the app can be installed and can show the daily reminder.
 - **Usage counts** are first-party and hold nothing personal: `POST /api/events` adds one to a per-day count for an event on a fixed list (`src/services/analyticsService.ts`); `npm run events:summary` prints them.
+- **Plans.** An account has a plan (`free` or `plus`) and a count of hint credits. A credit puts one winnow hint back in hand when a game's own have run out. Payments only ever happen on the payment provider's page, and a plan or credits are only granted when the provider's signed webhook says a payment went through.
+- **Classes.** Any account can make a class and hand out its six-character code; members join with it; the teacher sees each member's games and points this week and their words met and known (`/classes`).
 - **Scoring** is the same for guests and accounts: word band × (10 + streak bonus), a quarter off per winnow hint, nothing for a divulged word (`src/game/scoring.ts`).
 - **Word Categories** in Settings are the only thing that decides which kinds of words, and names of people and places, a player is asked. Accounts save them on the server; guests keep them on their device.
 - **Runs can be resumed.** A run stays open until it ends, so a refresh or the back button loses nothing (`GET /api/game/current`).
@@ -96,6 +98,7 @@ npm run check:timed -- <account> # sprint and the daily challenge: the clock, on
 npm run check:types              # the other kinds of question, each checked against the dictionary
 npm run check:extras -- <account> # placement, risk words, themed runs, the lexicon and the vocabulary estimate
 npm run check:engagement -- <account> # review, bests, leaderboards, usage counts, and that Google sign-in and the reminder stay off without their keys
+npm run check:commerce -- <account> <account> # the plan gate, payment webhooks (made-up keys, no network), hint credits, the spare strike, classes
 
 cd wordigo-web
 npm run build                    # type-check and build
@@ -112,7 +115,12 @@ These are built but stay switched off, and hidden in the app, until their enviro
 | --- | --- |
 | Password reset by email (sent through [Resend](https://resend.com)) | `RESEND_API_KEY`, `EMAIL_FROM`, and `APP_URL` for the link |
 | "Continue with Google" on the log-in and sign-up pages | `GOOGLE_CLIENT_ID` (an OAuth client of type "Web application", with the site's address as an authorised JavaScript origin) |
+| Checkout for a subscription and for hint packs, through [Stripe](https://stripe.com)'s hosted payment page | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (for a webhook pointed at `/api/billing/webhook`, sending `checkout.session.completed` and `customer.subscription.deleted`), and a price id in `STRIPE_PRICE_SUBSCRIPTION` and/or `STRIPE_PRICE_HINTS` |
+| One line from a sponsor on the results page | `SPONSOR_LINE` (plain text, up to 140 characters) and optionally `SPONSOR_URL` (https) |
+| A spare strike, once per endless run, offered beside the sponsor's line | `REWARDED_STRIKE=on`, with a `SPONSOR_LINE` set |
 | The opt-in daily reminder (web push) | `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (`npm run push:keys` makes a pair), `CRON_SECRET`, and a daily scheduled `POST /api/push/send-daily` with the header `Authorization: Bearer <CRON_SECRET>` |
+
+**Nothing is charged for and nothing is locked.** The subscription's features (review, personal bests, earlier days' leaderboards, themed runs, classes) are open to everyone, guests included, unless `PLAN_GATE=on` is set; that switch is off by default and is the only thing that locks anything (`src/game/plans.ts`). There is no ad network and no third-party script: the sponsor slot is a line of text from an environment variable.
 
 `wordigo-backend/.env.example` describes every variable. One optional setting is not a feature switch: `DAILY_SECRET` is the secret the daily challenge's words are chosen with. If it is not set, `JWT_SECRET` is used, which is fine; set it only if you want to be able to change the login secret without changing the pattern of daily words.
 
@@ -142,5 +150,7 @@ difficulty_rules.md              how wrong answers are chosen at each difficulty
 ```
 
 ## Data sources
+
+The terms each source is used under, and the notices they ask for, are in `THIRD_PARTY_NOTICES.md`.
 
 Words, definitions, examples and the links between meanings are from WordNet 3.1 (Princeton University). Syllable counts are from the CMU Pronouncing Dictionary (Carnegie Mellon University).
