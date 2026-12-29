@@ -38,6 +38,8 @@ router.get('/stats/summary', requireAuth, gameController.getStats);
 router.get('/game/presets', gameController.getPresets);
 router.post('/game/start', optionalAuth, gameController.start);
 router.post('/game/submit-word', optionalAuth, gameController.submitWord);
+router.post('/game/winnow', optionalAuth, gameController.winnow);
+router.post('/game/divulge', optionalAuth, gameController.divulge);
 router.post('/game/complete', optionalAuth, gameController.complete);
 router.post('/game/fetch-next-batch', optionalAuth, gameController.getNextBatch);
 

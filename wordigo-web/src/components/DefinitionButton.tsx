@@ -18,7 +18,6 @@ interface DefinitionButtonProps {
   strategy?: string;
   difficultyBand?: number | null;
   overallDifficultyScore?: number | null;
-  wordInDefinition?: boolean | null;
   simpleCategory?: string | null;
   word?: string;
   syllables?: string | string[]; // Can be formatted string or array
@@ -108,7 +107,12 @@ export default function DefinitionButton({
 
         {/* Metadata in brackets - compact format: [Category, Strategy, Band X, Y.Z] */}
         <span className="dict-metadata">
-          [{simpleCategory ? `${simpleCategory}, ` : ''}{formatStrategy(strategy)}, Band {difficultyBand ?? 'N/A'}, {overallDifficultyScore?.toFixed(1) ?? 'N/A'}]
+          [{[
+            simpleCategory,
+            formatStrategy(strategy),
+            `Band ${difficultyBand ?? 'N/A'}`,
+            overallDifficultyScore?.toFixed(1) ?? 'N/A',
+          ].filter(Boolean).join(', ')}]
         </span>
 
         {/* Definition  */}

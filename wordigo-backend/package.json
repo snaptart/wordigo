@@ -13,7 +13,7 @@
     "db:studio": "prisma studio",
     "import:wordnet": "ts-node scripts/importWordNet.ts",
     "generate:questions": "ts-node --transpile-only scripts/generateQuestions.ts",
-    "test": "node --require ts-node/register/transpile-only --test src/questionBank/questionBank.test.ts src/questionBank/properNouns.test.ts src/questionBank/draw.test.ts",
+    "test": "node --require ts-node/register/transpile-only --test src/questionBank/questionBank.test.ts src/questionBank/properNouns.test.ts src/questionBank/draw.test.ts src/utils/optionOrder.test.ts",
     "migrate:mysql": "ts-node scripts/migrateFromMySQL.ts",
     "compute:difficulty": "ts-node scripts/computeDifficulty.ts",
     "seed:cache": "ts-node scripts/seedCache.ts"

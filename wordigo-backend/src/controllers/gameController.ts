@@ -11,6 +11,8 @@ import {
   getGameStats,
   startGame,
   submitWordAnswer,
+  winnowWord,
+  divulgeWord,
   completeGame,
   getDifficultyPresets,
   fetchNextBatch,
@@ -185,25 +187,20 @@ export async function submitWord(req: Request, res: Response) {
   try {
     const gameId = Number(req.body.gameId);
     const historyId = Number(req.body.historyId);
-    const selectedSenseId = Number(req.body.selectedSenseId);
-    const { hintsUsed, divulged } = req.body;
+    // Which of the definitions was picked, by its position on screen. Hints
+    // are not reported here: the server recorded them as they were used.
+    const selectedIndex = typeof req.body.selectedIndex === 'number' ? req.body.selectedIndex : NaN;
 
     // Validate required fields
-    if (!Number.isInteger(gameId) || !Number.isInteger(historyId) || !Number.isInteger(selectedSenseId)) {
+    if (!Number.isInteger(gameId) || !Number.isInteger(historyId) || !Number.isInteger(selectedIndex)) {
       return res.status(400).json({
         success: false,
-        error: 'Missing required fields',
+        error: 'Missing required fields: gameId, historyId and selectedIndex',
       });
     }
 
     const result = await submitWordAnswer(
-      {
-        gameId,
-        historyId,
-        selectedSenseId,
-        hintsUsed: hintsUsed || 0,      // Default to 0 if not provided
-        divulged: divulged === true,    // Default to false if not provided
-      },
+      { gameId, historyId, selectedIndex },
       getCaller(req)
     );
 
@@ -213,6 +210,61 @@ export async function submitWord(req: Request, res: Response) {
     });
   } catch (error) {
     sendError(res, error, 'Failed to submit answer');
+  }
+}
+
+/**
+ * POST /api/game/winnow
+ * Spend a hint to rule out one wrong definition of the current word
+ */
+export async function winnow(req: Request, res: Response) {
+  try {
+    const gameId = Number(req.body.gameId);
+    const historyId = Number(req.body.historyId);
+
+    if (!Number.isInteger(gameId) || !Number.isInteger(historyId)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Missing required fields: gameId and historyId',
+      });
+    }
+
+    const result = await winnowWord({ gameId, historyId }, getCaller(req));
+
+    res.json({
+      success: true,
+      data: result,
+    });
+  } catch (error) {
+    sendError(res, error, 'Failed to use a hint');
+  }
+}
+
+/**
+ * POST /api/game/divulge
+ * Show which word each definition belongs to. Before the word is answered
+ * this costs the word's points; afterwards it is free.
+ */
+export async function divulge(req: Request, res: Response) {
+  try {
+    const gameId = Number(req.body.gameId);
+    const historyId = Number(req.body.historyId);
+
+    if (!Number.isInteger(gameId) || !Number.isInteger(historyId)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Missing required fields: gameId and historyId',
+      });
+    }
+
+    const result = await divulgeWord({ gameId, historyId }, getCaller(req));
+
+    res.json({
+      success: true,
+      data: result,
+    });
+  } catch (error) {
+    sendError(res, error, 'Failed to load the definitions\' details');
   }
 }
 

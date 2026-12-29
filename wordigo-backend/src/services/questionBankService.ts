@@ -150,6 +150,57 @@ export async function getBankQuestions(request: BankQuestionRequest): Promise<Se
   }
 }
 
+/** A banked option, plus the rule that chose it as a wrong answer (when known). */
+export type BankOptionDetail = BankOption & { strategy?: string };
+
+/**
+ * Everything the bank knows about some answer options, for revealing them
+ * after the fact. `questionSenseId` is the word they were offered for, which
+ * is where the "why was this a wrong answer" label comes from.
+ *
+ * Best effort: senses the bank does not hold are simply left out, and so is
+ * everything if the bank cannot be read.
+ */
+export async function getBankOptionDetails(
+  questionSenseId: number,
+  senseIds: number[]
+): Promise<Map<number, BankOptionDetail>> {
+  if (process.env.QUESTION_BANK === 'off' || Date.now() < unavailableUntil) {
+    return new Map();
+  }
+
+  try {
+    const [options, questions] = await Promise.all([
+      fetchOptions(senseIds),
+      prisma.$queryRawUnsafe<QuestionRow[]>(
+        `SELECT senseid, distractor_sense_ids, distractor_strategies
+           FROM wordigo_questions
+          WHERE senseid = $1`,
+        questionSenseId
+      ),
+    ]);
+
+    const strategies = new Map<number, string>();
+    for (const question of questions) {
+      question.distractor_sense_ids.forEach((senseId, i) => {
+        strategies.set(senseId, question.distractor_strategies[i]);
+      });
+    }
+
+    const details = new Map<number, BankOptionDetail>();
+    for (const [senseId, option] of options) {
+      details.set(senseId, { ...option, strategy: strategies.get(senseId) });
+    }
+    return details;
+  } catch (error) {
+    console.warn(
+      '[QuestionBank] Could not read option details:',
+      error instanceof Error ? error.message.split('\n').pop() : error
+    );
+    return new Map();
+  }
+}
+
 function withoutDefinition(option: BankOption): Omit<BankOption, 'definition'> {
   const { definition: _definition, ...rest } = option;
   return rest;

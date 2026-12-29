@@ -5,15 +5,21 @@
  *
  * The server is the referee: it records which words it issued for a game,
  * decides whether an answer is right from its own record, keeps the hint
- * count, and banks the score. The client only says which option was picked.
+ * count, and banks the score. The client is never told which definition is
+ * right until it has answered: it gets the four definitions in display order
+ * and only says which position was picked.
  */
 
+import { Prisma } from '@prisma/client';
 import prisma from '../utils/prisma';
 import { GameWord, getRandomWord } from './wordService';
 import { resolveWordSelection, getRandomWordForSelection, WORD_LENGTH_THRESHOLDS } from './wordSelectionService';
 import { getBankQuestions, ServedQuestion } from './questionBankService';
 import { updateAdaptiveDifficulty, getUserPreferences } from './userPreferencesService';
 import { ScoringService } from './scoringService';
+import { loadOptionDetails, OptionDetail } from './optionDetailService';
+import { displayOrder, winnowOrder } from '../utils/optionOrder';
+import type { PronunciationData } from '../utils/pronunciationBuilder';
 
 const MAX_STRIKES = 3;
 const MAX_HINTS = 3;
@@ -342,9 +348,64 @@ export async function getGameStats(userId: number) {
 /** A question that can be issued to a player, whichever way it was made. */
 type PlayableWord = GameWord | ServedQuestion;
 
-type PreloadedWord = PlayableWord & {
+/**
+ * A question as the browser receives it. Nothing in it says which definition
+ * is the right one: no sense ids, no words for the other definitions, no
+ * "this one was chosen as a wrong answer because..." labels.
+ */
+export interface ClientWord {
   historyId: number;
-};
+  word: string;
+  pos?: string;
+  posName?: string;
+  pronunciation?: PronunciationData;
+  /** The four definitions, in the order to show them */
+  definitions: string[];
+  /** Suggested seconds to answer */
+  timer: number;
+}
+
+function toClientWord(word: PlayableWord, historyId: number): ClientWord {
+  const definitionBySense = new Map<number, string>([
+    [word.correctWord.senseid, word.correctWord.goodDefinition],
+    ...word.wrongWords.map((wrong): [number, string] => [wrong.senseid, wrong.badDefinition]),
+  ]);
+
+  const order = displayOrder(
+    word.correctWord.senseid,
+    word.wrongWords.map(wrong => wrong.senseid),
+    word.defOrder
+  );
+
+  return {
+    historyId,
+    word: word.correctWord.word,
+    pos: word.correctWord.pos,
+    posName: word.correctWord.posName,
+    pronunciation: word.correctWord.pronunciation,
+    definitions: order.map(senseId => definitionBySense.get(senseId)!),
+    timer: word.timer,
+  };
+}
+
+/** What the server stored about a question's options when it was issued. */
+interface IssuedOptions {
+  senseid: number;
+  senseidFalse: number;
+  wrongSenseIds: Prisma.JsonValue | null;
+  defOrder: number;
+}
+
+function storedWrongSenseIds(record: IssuedOptions): number[] {
+  return Array.isArray(record.wrongSenseIds)
+    ? (record.wrongSenseIds as number[])
+    : [record.senseidFalse];
+}
+
+/** The senses behind a question's definitions, in the order the player sees them. */
+function storedDisplayOrder(record: IssuedOptions): number[] {
+  return displayOrder(record.senseid, storedWrongSenseIds(record), record.defOrder);
+}
 
 const DEFAULT_BAND = 3; // medium
 
@@ -427,12 +488,13 @@ async function generateWords(
  *
  * Each question gets its history row now, before the player sees it. That row
  * is the server's own record of the right answer and the options offered, and
- * it is what an answer is later checked against.
+ * it is what an answer is later checked against. What goes to the browser is
+ * the question with the answer left out.
  */
 async function issueWords(
   game: { id: number; userID: number | null; phpSessionID: string | null; timeLimit: number },
   words: PlayableWord[]
-): Promise<PreloadedWord[]> {
+): Promise<ClientWord[]> {
   if (words.length === 0) return [];
 
   const rows = await prisma.wordigo_history.createManyAndReturn({
@@ -453,10 +515,7 @@ async function issueWords(
   // Senses are unique within a batch, so they identify the row
   const historyIdBySense = new Map(rows.map(row => [row.senseid, row.wordigoHistoryID]));
 
-  return words.map(word => ({
-    ...word,
-    historyId: historyIdBySense.get(word.correctWord.senseid)!,
-  }));
+  return words.map(word => toClientWord(word, historyIdBySense.get(word.correctWord.senseid)!));
 }
 
 /**
@@ -479,7 +538,7 @@ interface StartGameResult {
   timeLimit: number;
   timerEnabled: boolean;
   hintsRemaining: number;
-  words: PreloadedWord[];
+  words: ClientWord[];
 }
 
 /**
@@ -561,16 +620,89 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
   };
 }
 
-interface SubmitWordAnswerParams {
+/**
+ * ANSWERS AND HINTS
+ */
+
+interface WordRequest {
   gameId: number;
   historyId: number;
-  selectedSenseId: number;
-  hintsUsed?: number;    // Number of winnow clicks used (default: 0)
-  divulged?: boolean;    // Whether divulge was clicked (default: false)
+}
+
+function isRecordNotFound(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025';
+}
+
+/**
+ * Load a game and one of its questions, checking the caller may touch the
+ * game. The question is null if it does not exist or belongs to another game.
+ */
+async function loadGameAndWord(params: WordRequest, caller: GameCaller) {
+  const [game, found] = await Promise.all([
+    prisma.wordigo_games.findUnique({
+      where: { id: params.gameId },
+    }),
+    prisma.wordigo_history.findUnique({
+      where: { wordigoHistoryID: params.historyId },
+      include: {
+        correctSense: {
+          include: {
+            wordigo_difficulty_calculated: true,
+            words: true  // Include word data to get word length
+          }
+        }
+      }
+    }),
+  ]);
+
+  if (!game) {
+    throw new GameError(404, 'Game not found');
+  }
+
+  assertGameAccess(game, caller);
+
+  const record = found && found.wordigoGameID === game.id ? found : null;
+
+  return { game, record };
+}
+
+type LoadedGame = Awaited<ReturnType<typeof loadGameAndWord>>['game'];
+type LoadedWord = NonNullable<Awaited<ReturnType<typeof loadGameAndWord>>['record']>;
+
+/** Wrong answers recorded so far for a game. */
+function countStrikes(gameId: number): Promise<number> {
+  return prisma.wordigo_history.count({
+    where: {
+      wordigoGameID: gameId,
+      wordigoResult: {
+        not: CORRECT_RESULT,
+        gte: 1,
+      },
+    },
+  });
+}
+
+/** The difficulty level a logged-in player's points are scaled by. */
+async function scoringDifficulty(userId: number): Promise<number> {
+  try {
+    return ScoringService.getDifficultyLevel(await getUserPreferences(userId));
+  } catch (error) {
+    console.error('Error fetching user preferences for scoring:', error);
+    return 3; // medium
+  }
+}
+
+interface SubmitWordAnswerParams extends WordRequest {
+  /** Position (0-3) of the definition the player picked, in display order */
+  selectedIndex: number;
 }
 
 interface SubmitWordAnswerResult {
   correct: boolean;
+  /** Position of the right definition - only revealed now that the word is answered */
+  correctIndex: number;
+  /** Position of the answer on record: the first one received for this word */
+  selectedIndex: number;
   strikes: number;
   gameOver: boolean;
   reason?: 'strikes' | 'timeout';
@@ -584,54 +716,41 @@ interface SubmitWordAnswerResult {
  * Submit answer for a single word.
  *
  * Whether the answer is right is decided here, from the history row created
- * when the word was issued - never from anything the client claims.
+ * when the word was issued - never from anything the client claims. The same
+ * row holds the hints used on the word (see winnowWord, divulgeWord).
+ *
+ * The first answer received for a word is the one that counts. Sending
+ * another gets that first answer's result back, so a client whose connection
+ * dropped mid-request can simply ask again.
  */
 export async function submitWordAnswer(
   params: SubmitWordAnswerParams,
   caller: GameCaller
 ): Promise<SubmitWordAnswerResult> {
-  const { gameId, historyId, selectedSenseId, divulged = false } = params;
+  const { gameId, historyId, selectedIndex } = params;
 
-  // Get current game state
-  const game = await prisma.wordigo_games.findUnique({
-    where: { id: gameId },
-  });
+  const { game, record } = await loadGameAndWord(params, caller);
 
-  if (!game) {
-    throw new GameError(404, 'Game not found');
+  if (record && record.senseidSelected !== null) {
+    return replayAnswer(game, record);
   }
-
-  assertGameAccess(game, caller);
 
   if (game.gameStatus !== 'in_progress') {
     throw new GameError(409, 'This game is already finished');
   }
 
-  // The server's record of the question
-  const historyRecord = await prisma.wordigo_history.findUnique({
-    where: { wordigoHistoryID: historyId },
-    include: {
-      correctSense: {
-        include: {
-          wordigo_difficulty_calculated: true,
-          words: true  // Include word data to get word length
-        }
-      }
-    }
-  });
-
-  if (!historyRecord || historyRecord.wordigoGameID !== gameId) {
+  if (!record) {
     throw new GameError(404, 'That word is not part of this game');
   }
 
   // The answer must be one of the four options that were offered
-  const wrongSenseIds = Array.isArray(historyRecord.wrongSenseIds)
-    ? (historyRecord.wrongSenseIds as number[])
-    : [historyRecord.senseidFalse];
+  const order = storedDisplayOrder(record);
 
-  if (selectedSenseId !== historyRecord.senseid && !wrongSenseIds.includes(selectedSenseId)) {
+  if (!Number.isInteger(selectedIndex) || selectedIndex < 0 || selectedIndex >= order.length) {
     throw new GameError(400, 'That definition was not one of the options');
   }
+
+  const selectedSenseId = order[selectedIndex];
 
   // Record the selection, but only if the word has not been answered yet.
   // Doing this as one conditional update means a repeated or simultaneous
@@ -649,30 +768,22 @@ export async function submitWordAnswer(
     throw new GameError(409, 'That word has already been answered');
   }
 
-  const isCorrect = selectedSenseId === historyRecord.senseid;
+  const isCorrect = selectedSenseId === record.senseid;
   const isGuest = !game.userID;
 
-  // Strikes so far (wrong answers already recorded for this game)
-  const currentStrikes = await prisma.wordigo_history.count({
-    where: {
-      wordigoGameID: gameId,
-      wordigoResult: {
-        not: CORRECT_RESULT,
-        gte: 1,
-      },
-    },
-  });
+  // The player is waiting on this reply to see whether they were right, so
+  // independent lookups run side by side
+  const [currentStrikes, difficulty] = await Promise.all([
+    countStrikes(gameId),
+    isCorrect && !isGuest ? scoringDifficulty(game.userID!) : Promise.resolve(3),
+  ]);
 
   const newStrikes = isCorrect ? currentStrikes : Math.min(currentStrikes + 1, MAX_STRIKES);
   const wordigoResult = isCorrect ? CORRECT_RESULT : newStrikes;
 
-  // Hints: the player can only spend what the game has left. Guests have none.
-  const hintsAvailable = isGuest ? 0 : Math.max(0, game.hints_remaining || 0);
-  const hintsRequested = Math.max(0, Math.floor(Number(params.hintsUsed) || 0));
-  const hintsSpent = Math.min(hintsRequested, hintsAvailable);
-
-  // A correct answer earns one hint back, up to the cap
-  let newHintsRemaining = hintsAvailable - hintsSpent;
+  // Hints were taken from the game as they were used. A correct answer earns
+  // one back, up to the cap. Guests have none.
+  let newHintsRemaining = isGuest ? 0 : Math.max(0, game.hints_remaining || 0);
   if (isCorrect && !isGuest) {
     newHintsRemaining = Math.min(newHintsRemaining + 1, MAX_HINTS);
   }
@@ -680,73 +791,51 @@ export async function submitWordAnswer(
   // Calculate points for this word (only if correct)
   let pointsEarned = 0;
   if (isCorrect) {
-    // Get word length category
-    const wordText = historyRecord.correctSense?.words?.lemma || '';
-    const wordLengthCategory = ScoringService.getWordLengthCategory(wordText.length);
+    const wordText = record.correctSense?.words?.lemma || '';
 
-    // Get difficulty level
-    let difficulty = 3; // Default to medium
-    if (!isGuest) {
-      try {
-        const userPreferences = await getUserPreferences(game.userID!);
-        difficulty = ScoringService.getDifficultyLevel(userPreferences);
-      } catch (error) {
-        console.error('Error fetching user preferences for scoring:', error);
-        // Use default difficulty
-      }
-    }
-
-    // Calculate points using scoring service
     pointsEarned = ScoringService.calculateWordScore({
-      hintsUsed: hintsSpent,
+      hintsUsed: record.hints_used,
       difficulty,
-      wordLength: wordLengthCategory,
-      divulged: !!divulged,
+      wordLength: ScoringService.getWordLengthCategory(wordText.length),
+      divulged: record.divulged,
       isGuest,
     });
   }
 
-  // Update history record with the result and scoring data
-  await prisma.wordigo_history.update({
-    where: { wordigoHistoryID: historyId },
-    data: {
-      wordigoResult,
-      hints_used: hintsSpent,
-      points_earned: pointsEarned,
-      divulged: !!divulged,
-    },
-  });
+  const currentBand = record.correctSense?.wordigo_difficulty_calculated?.difficulty_band;
 
-  // Update game stats, but only while the game is still open. If it was
-  // finished in the meantime (the player quit), this answer does not count.
-  const gameUpdate = await prisma.wordigo_games.updateMany({
-    where: { id: gameId, gameStatus: 'in_progress' },
-    data: {
-      wordsCompleted: { increment: 1 },
-      correctWords: { increment: isCorrect ? 1 : 0 },
-      session_score: { increment: pointsEarned },
-      hints_remaining: newHintsRemaining,
-    },
-  });
+  const [, gameUpdate] = await Promise.all([
+    // The result and score for this word
+    prisma.wordigo_history.update({
+      where: { wordigoHistoryID: historyId },
+      data: {
+        wordigoResult,
+        points_earned: pointsEarned,
+      },
+    }),
+    // Game stats, but only while the game is still open. If it was finished
+    // in the meantime (the player quit), this answer does not count.
+    prisma.wordigo_games.updateMany({
+      where: { id: gameId, gameStatus: 'in_progress' },
+      data: {
+        wordsCompleted: { increment: 1 },
+        correctWords: { increment: isCorrect ? 1 : 0 },
+        session_score: { increment: pointsEarned },
+        hints_remaining: newHintsRemaining,
+      },
+    }),
+    // Adaptive difficulty, for logged-in players. Never fails the request.
+    game.userID && currentBand
+      ? updateAdaptiveDifficulty(game.userID, isCorrect, record.wordigoTts || 30, currentBand)
+          .catch(error => console.error('Error updating adaptive difficulty:', error))
+      : Promise.resolve(),
+  ]);
 
   if (gameUpdate.count === 0) {
     throw new GameError(409, 'This game is already finished');
   }
 
   const newSessionScore = (game.session_score || 0) + pointsEarned;
-
-  // Update adaptive difficulty if user is logged in
-  if (game.userID && historyRecord.correctSense?.wordigo_difficulty_calculated?.difficulty_band) {
-    const timeSpent = historyRecord.wordigoTts || 30; // Default to 30 seconds
-    const currentBand = historyRecord.correctSense.wordigo_difficulty_calculated.difficulty_band;
-
-    try {
-      await updateAdaptiveDifficulty(game.userID, isCorrect, timeSpent, currentBand);
-    } catch (error) {
-      console.error('Error updating adaptive difficulty:', error);
-      // Don't fail the request if adaptive difficulty update fails
-    }
-  }
 
   // Check if game is over due to strikes. The server finishes the game itself
   // so the score is banked even if the client never asks for the results.
@@ -760,6 +849,8 @@ export async function submitWordAnswer(
 
   return {
     correct: isCorrect,
+    correctIndex: order.indexOf(record.senseid),
+    selectedIndex,
     strikes: newStrikes,
     gameOver,
     reason: gameOver ? 'strikes' : undefined,
@@ -767,6 +858,158 @@ export async function submitWordAnswer(
     hintsRemaining: newHintsRemaining,
     sessionScore: newSessionScore,
     gameResults,
+  };
+}
+
+/**
+ * The result of a word that was already answered, as it stands now.
+ */
+async function replayAnswer(game: LoadedGame, record: LoadedWord): Promise<SubmitWordAnswerResult> {
+  if (record.wordigoResult === null || record.senseidSelected === null) {
+    // Another request is still recording this word's answer
+    throw new GameError(409, 'That word has already been answered');
+  }
+
+  const finished = game.gameStatus !== 'in_progress';
+
+  const [strikes, gameResults] = await Promise.all([
+    countStrikes(game.id),
+    finished ? buildGameResults(game.id) : Promise.resolve(undefined),
+  ]);
+
+  const order = storedDisplayOrder(record);
+
+  return {
+    correct: record.wordigoResult === CORRECT_RESULT,
+    correctIndex: order.indexOf(record.senseid),
+    selectedIndex: order.indexOf(record.senseidSelected),
+    strikes: Math.min(strikes, MAX_STRIKES),
+    gameOver: finished,
+    reason: finished && strikes >= MAX_STRIKES ? 'strikes' : undefined,
+    pointsEarned: record.points_earned,
+    hintsRemaining: game.userID ? Math.max(0, game.hints_remaining || 0) : 0,
+    sessionScore: game.session_score || 0,
+    gameResults,
+  };
+}
+
+interface WinnowResult {
+  /** Position of the wrong definition that was removed */
+  removedIndex: number;
+  hintsRemaining: number;
+}
+
+/**
+ * Spend a hint: rule out one wrong definition for a word.
+ *
+ * The server chooses which one, because the browser does not know which
+ * definitions are wrong. The hint comes off the game's count here, and is
+ * recorded on the word so it lowers that word's points when it is answered.
+ */
+export async function winnowWord(params: WordRequest, caller: GameCaller): Promise<WinnowResult> {
+  const { game, record } = await loadGameAndWord(params, caller);
+
+  if (game.gameStatus !== 'in_progress') {
+    throw new GameError(409, 'This game is already finished');
+  }
+
+  if (!record) {
+    throw new GameError(404, 'That word is not part of this game');
+  }
+
+  if (record.senseidSelected !== null) {
+    throw new GameError(409, 'That word has already been answered');
+  }
+
+  // Take the hint from the game, if it has one. Guests never do.
+  let hintsRemaining: number;
+  try {
+    const updated = await prisma.wordigo_games.update({
+      where: {
+        id: game.id,
+        gameStatus: 'in_progress',
+        userID: { not: null },
+        hints_remaining: { gte: 1 },
+      },
+      data: { hints_remaining: { decrement: 1 } },
+      select: { hints_remaining: true },
+    });
+    hintsRemaining = updated.hints_remaining;
+  } catch (error) {
+    if (isRecordNotFound(error)) {
+      throw new GameError(409, 'No hints left');
+    }
+    throw error;
+  }
+
+  // Record it on the word - unless it was answered in the meantime, or every
+  // wrong definition is already gone
+  const wrongSenseIds = storedWrongSenseIds(record);
+  let hintsUsed: number;
+  try {
+    const updated = await prisma.wordigo_history.update({
+      where: {
+        wordigoHistoryID: record.wordigoHistoryID,
+        senseidSelected: null,
+        hints_used: { lt: wrongSenseIds.length },
+      },
+      data: { hints_used: { increment: 1 } },
+      select: { hints_used: true },
+    });
+    hintsUsed = updated.hints_used;
+  } catch (error) {
+    // The hint was not used after all: give it back
+    await prisma.wordigo_games.update({
+      where: { id: game.id },
+      data: { hints_remaining: { increment: 1 } },
+    });
+
+    if (isRecordNotFound(error)) {
+      throw new GameError(409, 'There is nothing left to remove from this word');
+    }
+    throw error;
+  }
+
+  const removedSenseId = winnowOrder(record.wordigoHistoryID, wrongSenseIds)[hintsUsed - 1];
+
+  return {
+    removedIndex: storedDisplayOrder(record).indexOf(removedSenseId),
+    hintsRemaining,
+  };
+}
+
+interface DivulgeResult {
+  /** The dictionary entry behind each definition, in display order */
+  options: OptionDetail[];
+}
+
+/**
+ * Show which word each of a question's definitions really belongs to.
+ *
+ * Before the word is answered this gives the answer away, so the word is
+ * marked as divulged first and will score nothing. Once it has been answered
+ * there is nothing left to give away and looking is free.
+ */
+export async function divulgeWord(params: WordRequest, caller: GameCaller): Promise<DivulgeResult> {
+  const { game, record } = await loadGameAndWord(params, caller);
+
+  if (!record) {
+    throw new GameError(404, 'That word is not part of this game');
+  }
+
+  if (record.senseidSelected === null) {
+    if (game.gameStatus !== 'in_progress') {
+      throw new GameError(409, 'This game is already finished');
+    }
+
+    await prisma.wordigo_history.updateMany({
+      where: { wordigoHistoryID: record.wordigoHistoryID, senseidSelected: null },
+      data: { divulged: true },
+    });
+  }
+
+  return {
+    options: await loadOptionDetails(record.senseid, storedDisplayOrder(record)),
   };
 }
 
@@ -933,7 +1176,7 @@ interface FetchNextBatchParams {
 }
 
 interface FetchNextBatchResult {
-  words: PreloadedWord[];
+  words: ClientWord[];
   totalFetched: number;
 }
 

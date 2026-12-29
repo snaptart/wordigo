@@ -1,16 +1,25 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { GameEngine } from '../game/GameEngine';
+import type { AnswerResult } from '../game/GameEngine';
 import { EndlessMode } from '../game/EndlessMode';
 import { SprintMode } from '../game/SprintMode';
-import { startGame as startGameAPI, fetchNextBatch, getUserPreferences } from '../services/api';
-import type { PreloadedWord } from '../types/index';
+import {
+  startGame as startGameAPI,
+  fetchNextBatch,
+  getUserPreferences,
+  winnowWord,
+  divulgeWord,
+} from '../services/api';
+import { getExtraCollections } from '../services/collections';
+import type { PreloadedWord, OptionDetail } from '../types/index';
 
 export type GameMode = 'endless' | 'sprint' | 'categories' | 'daily' | null;
 
 interface UseGameEngineResult {
   engine: GameEngine | null;
   currentWord: PreloadedWord | null;
-  selectedDefinition: number | null;
+  selectedDefinition: number | null;   // Position of the definition the player picked
+  correctIndex: number | null;         // Position of the right one, once the server has said
   showResult: boolean;
   strikes: number;
   correctCount: number;
@@ -18,15 +27,16 @@ interface UseGameEngineResult {
   totalWords: number;
   isLoading: boolean;
   error: string | null;
+  answerError: string | null;          // The last answer could not be checked; the word is still open
   isFetchingBatch: boolean;
-  hintsRemaining: number;           // Current hint count, as reported by the server (0 for guests)
-  sessionScore: number;             // NEW: Running session score
-  hintsUsedThisWord: number;        // NEW: Hints used on current word
-  divulgedThisWord: boolean;        // NEW: Whether divulge was clicked
-  handleSelectDefinition: (senseId: number, timeRemaining: number) => Promise<void>;
+  hintsRemaining: number;              // Current hint count, as reported by the server (0 for guests)
+  sessionScore: number;                // Running session score
+  winnowedIndices: number[];           // Definitions ruled out by hints on this word
+  optionDetails: OptionDetail[] | null; // The entry behind each definition, once divulged
+  handleSelectDefinition: (index: number, timeRemaining: number) => Promise<AnswerResult | null>;
   handleNextWord: () => void;
-  handleWinnowClick: () => void;    // NEW: Handle winnow/hint usage
-  handleDivulgeClick: () => void;   // NEW: Handle divulge click
+  handleWinnowClick: () => Promise<void>;
+  handleDivulgeClick: () => Promise<void>;
   startGame: (mode: GameMode, userId?: number, difficulty?: string, useTimer?: boolean) => Promise<void>;
   resetGame: () => Promise<void>;
 }
@@ -34,6 +44,7 @@ interface UseGameEngineResult {
 export function useGameEngine(): UseGameEngineResult {
   const [engine, setEngine] = useState<GameEngine | null>(null);
   const [selectedDefinition, setSelectedDefinition] = useState<number | null>(null);
+  const [correctIndex, setCorrectIndex] = useState<number | null>(null);
   const [showResult, setShowResult] = useState(false);
   const [strikes, setStrikes] = useState(0);
   const [correctCount, setCorrectCount] = useState(0);
@@ -41,13 +52,30 @@ export function useGameEngine(): UseGameEngineResult {
   const [totalWords, setTotalWords] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [answerError, setAnswerError] = useState<string | null>(null);
   const [isFetchingBatch, setIsFetchingBatch] = useState(false);
 
-  // Scoring system state
+  // Scoring system state. The server owns the hint count and the score.
   const [hintsRemaining, setHintsRemaining] = useState<number>(0);
   const [sessionScore, setSessionScore] = useState<number>(0);
-  const [hintsUsedThisWord, setHintsUsedThisWord] = useState<number>(0);
-  const [divulgedThisWord, setDivulgedThisWord] = useState<boolean>(false);
+
+  // Hints used on the current word
+  const [winnowedIndices, setWinnowedIndices] = useState<number[]>([]);
+  const [optionDetails, setOptionDetails] = useState<OptionDetail[] | null>(null);
+  const hintInFlight = useRef(false);
+
+  // Optional question sets, fixed for the length of a game
+  const collections = useRef<string[]>([]);
+
+  /** Clear everything that belongs to the word on screen. */
+  const resetWordState = useCallback(() => {
+    setSelectedDefinition(null);
+    setCorrectIndex(null);
+    setShowResult(false);
+    setAnswerError(null);
+    setWinnowedIndices([]);
+    setOptionDetails(null);
+  }, []);
 
   const startGame = useCallback(async (
     mode: GameMode,
@@ -73,8 +101,10 @@ export function useGameEngine(): UseGameEngineResult {
         }
       }
 
+      collections.current = getExtraCollections();
+
       // The server works out who is playing from the login token
-      const gameData = await startGameAPI(selectedDifficulty, useTimer);
+      const gameData = await startGameAPI(selectedDifficulty, useTimer, collections.current);
 
       // Create appropriate game engine based on mode
       let gameEngine: GameEngine;
@@ -107,72 +137,64 @@ export function useGameEngine(): UseGameEngineResult {
       setCorrectCount(0);
       setCurrentWordIndex(0);
       setTotalWords(gameData.totalWords);
-      setSelectedDefinition(null);
-      setShowResult(false);
+      resetWordState();
       setIsLoading(false);
 
       // Initialize scoring system. The server owns the hint count.
       setHintsRemaining(gameData.hintsRemaining ?? 0);
       setSessionScore(0);
-      setHintsUsedThisWord(0);
-      setDivulgedThisWord(false);
     } catch (err) {
       setError('Failed to start game');
       setIsLoading(false);
       throw err;
     }
-  }, []);
+  }, [resetWordState]);
 
-  const handleSelectDefinition = useCallback(async (senseId: number, timeRemaining: number) => {
-    if (!engine || selectedDefinition !== null) return;
+  const handleSelectDefinition = useCallback(async (index: number, timeRemaining: number) => {
+    if (!engine || selectedDefinition !== null) return null;
 
-    // Immediately show feedback
-    setSelectedDefinition(senseId);
-    setShowResult(true);
+    // Mark the choice straight away; whether it was right comes from the server
+    setSelectedDefinition(index);
+    setAnswerError(null);
 
+    let result: AnswerResult;
     try {
-      const result = await engine.submitAnswer(
-        senseId,
-        timeRemaining,
-        hintsUsedThisWord,
-        divulgedThisWord
-      );
-
-      // Update state from result
-      setStrikes(result.strikes);
-      setCorrectCount(result.correctCount);
-
-      // Update scoring state from server response
-      if (result.sessionScore !== undefined) {
-        setSessionScore(result.sessionScore);
-        setHintsRemaining(result.hintsRemaining ?? 0);
-      }
-
-      if (result.shouldEndGame) {
-        // Game is ending, parent component should handle transition to results
-        return;
-      }
-
-      // Handle auto-advance for sprint mode
-      if (result.shouldAdvance) {
-        const delay = engine.getDelayBeforeAdvance(result.isCorrect);
-        setTimeout(() => {
-          setSelectedDefinition(null);
-          setShowResult(false);
-          // Reset per-word tracking
-          setHintsUsedThisWord(0);
-          setDivulgedThisWord(false);
-          engine.advanceToNextWord();
-          setCurrentWordIndex(engine.state.currentWordIndex);
-        }, delay);
-      }
-
-      // For endless mode, timer reset happens in parent component
+      result = await engine.submitAnswer(index, timeRemaining);
     } catch (err) {
-      console.error('Failed to handle answer selection:', err);
-      setError('Failed to submit answer');
+      // Nothing was recorded as far as we know: let the player answer again.
+      // If the server did get it, it will reply with that first answer.
+      console.error('Failed to submit answer:', err);
+      setSelectedDefinition(null);
+      setAnswerError("Couldn't check that answer. Check your connection and try again.");
+      return null;
     }
-  }, [engine, selectedDefinition, hintsUsedThisWord, divulgedThisWord]);
+
+    setSelectedDefinition(result.selectedIndex);
+    setCorrectIndex(result.correctIndex);
+    setShowResult(true);
+    setWinnowedIndices([]);
+
+    setStrikes(result.strikes);
+    setCorrectCount(result.correctCount);
+
+    if (result.sessionScore !== undefined) {
+      setSessionScore(result.sessionScore);
+      setHintsRemaining(result.hintsRemaining ?? 0);
+    }
+
+    // Handle auto-advance for sprint mode. If the game is ending instead, the
+    // parent component handles the move to the results screen.
+    if (!result.shouldEndGame && result.shouldAdvance) {
+      const delay = engine.getDelayBeforeAdvance(result.isCorrect);
+      setTimeout(() => {
+        resetWordState();
+        engine.advanceToNextWord();
+        setCurrentWordIndex(engine.state.currentWordIndex);
+      }, delay);
+    }
+
+    return result;
+  }, [engine, selectedDefinition, resetWordState]);
 
   const handleNextWord = useCallback(async () => {
     if (!engine) return;
@@ -184,11 +206,7 @@ export function useGameEngine(): UseGameEngineResult {
     }
 
     // Advance to next word
-    setSelectedDefinition(null);
-    setShowResult(false);
-    // Reset per-word tracking
-    setHintsUsedThisWord(0);
-    setDivulgedThisWord(false);
+    resetWordState();
     engine.advanceToNextWord();
     setCurrentWordIndex(engine.state.currentWordIndex);
 
@@ -199,6 +217,7 @@ export function useGameEngine(): UseGameEngineResult {
         const batchData = await fetchNextBatch({
           gameId: engine.id,
           batchSize: 20,
+          collections: collections.current,
         });
 
         engine.addWords(batchData.words);
@@ -209,20 +228,59 @@ export function useGameEngine(): UseGameEngineResult {
         setIsFetchingBatch(false);
       }
     }
-  }, [engine, isFetchingBatch]);
+  }, [engine, isFetchingBatch, resetWordState]);
 
-  const handleWinnowClick = useCallback(() => {
-    if (hintsRemaining <= 0 || showResult) return;
+  /**
+   * Spend a hint. The server picks a wrong definition to rule out (the
+   * browser does not know which ones are wrong) and takes the hint.
+   */
+  const handleWinnowClick = useCallback(async () => {
+    const word = engine?.currentWord;
+    if (!engine || !word || hintsRemaining <= 0 || selectedDefinition !== null) return;
+    if (hintInFlight.current) return;
 
-    setHintsUsedThisWord(prev => prev + 1);
-    setHintsRemaining(prev => prev - 1);
-  }, [hintsRemaining, showResult]);
+    hintInFlight.current = true;
+    try {
+      const result = await winnowWord({ gameId: engine.id, historyId: word.historyId });
+      setHintsRemaining(result.hintsRemaining);
 
-  const handleDivulgeClick = useCallback(() => {
-    if (showResult) return;
+      // Ignore the reply if the player has moved on in the meantime
+      if (engine.currentWord?.historyId === word.historyId) {
+        setWinnowedIndices(prev => prev.includes(result.removedIndex) ? prev : [...prev, result.removedIndex]);
+      }
+    } catch (err) {
+      console.error('Failed to use a hint:', err);
+    } finally {
+      hintInFlight.current = false;
+    }
+  }, [engine, hintsRemaining, selectedDefinition]);
 
-    setDivulgedThisWord(true);
-  }, [showResult]);
+  /**
+   * Show the dictionary entry behind each definition. Before the word is
+   * answered the server scores it as zero for this; afterwards it is free.
+   */
+  const handleDivulgeClick = useCallback(async () => {
+    const word = engine?.currentWord;
+    if (!engine || !word || optionDetails) return;
+    // Not while an answer is on its way to the server
+    if (selectedDefinition !== null && !showResult) return;
+    if (hintInFlight.current) return;
+
+    hintInFlight.current = true;
+    try {
+      const result = await divulgeWord({ gameId: engine.id, historyId: word.historyId });
+
+      if (engine.currentWord?.historyId === word.historyId) {
+        setOptionDetails(result.options);
+        // Everything is on show now, including what hints had ruled out
+        setWinnowedIndices([]);
+      }
+    } catch (err) {
+      console.error('Failed to load the definitions\' details:', err);
+    } finally {
+      hintInFlight.current = false;
+    }
+  }, [engine, optionDetails, selectedDefinition, showResult]);
 
   const resetGame = useCallback(async () => {
     if (engine && !engine.state.isComplete) {
@@ -235,8 +293,7 @@ export function useGameEngine(): UseGameEngineResult {
     }
 
     setEngine(null);
-    setSelectedDefinition(null);
-    setShowResult(false);
+    resetWordState();
     setStrikes(0);
     setCorrectCount(0);
     setCurrentWordIndex(0);
@@ -245,14 +302,13 @@ export function useGameEngine(): UseGameEngineResult {
     // Reset scoring state
     setHintsRemaining(0);
     setSessionScore(0);
-    setHintsUsedThisWord(0);
-    setDivulgedThisWord(false);
-  }, [engine]);
+  }, [engine, resetWordState]);
 
   return {
     engine,
     currentWord: engine?.currentWord || null,
     selectedDefinition,
+    correctIndex,
     showResult,
     strikes,
     correctCount,
@@ -260,11 +316,12 @@ export function useGameEngine(): UseGameEngineResult {
     totalWords,
     isLoading,
     error,
+    answerError,
     isFetchingBatch,
     hintsRemaining,
     sessionScore,
-    hintsUsedThisWord,
-    divulgedThisWord,
+    winnowedIndices,
+    optionDetails,
     handleSelectDefinition,
     handleNextWord,
     handleWinnowClick,
