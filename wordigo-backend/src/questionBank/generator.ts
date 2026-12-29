@@ -28,6 +28,7 @@ import { pickDistractors, DistractorPick, Rng, createRng } from './distractors';
 import { buildProperIndex, pickProperDistractors } from './properNouns';
 import { DISTRACTORS_PER_QUESTION, POOL_SIZE, countPossibleDraws } from './draw';
 import { buildPronunciationData, PronunciationData } from '../utils/pronunciationBuilder';
+import { posName } from '../utils/words';
 
 export const QUESTION_TYPE_DEFINITION = 'definition';
 
@@ -107,14 +108,6 @@ export interface GenerationResult {
   report: GenerationReport;
 }
 
-const POS_NAMES: Record<string, string> = {
-  n: 'noun',
-  v: 'verb',
-  a: 'adjective',
-  r: 'adverb',
-  s: 'adjective',
-};
-
 /** Suggested seconds to answer, from the length of the definition. */
 export function timerForDefinition(definition: string): number {
   // Short (< 40 chars) = 15s, Medium (40-80) = 30s, Long (> 80) = 45s
@@ -132,7 +125,7 @@ export function buildOption(lexicon: Lexicon, sense: LexSense, synset: LexSynset
     word,
     definition: synset.definition,
     pos: synset.pos,
-    posName: POS_NAMES[synset.pos] || synset.pos,
+    posName: posName(synset.pos),
     difficulty_band: sense.band,
     overall_difficulty_score: sense.difficultyScore,
     word_in_definition: sense.wordInDefinition,

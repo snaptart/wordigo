@@ -4,8 +4,8 @@
  * A sophisticated 5-level difficulty system based on linguistic theory
  * and WordNet semantic relationships, designed by a world-class linguist.
  *
- * This is a PARALLEL implementation to the current wrongDefinitionService.ts,
- * allowing for A/B testing and comparison of difficulty strategies.
+ * Used only when a question has to be built live (liveQuestionService); the
+ * question bank applies the same scheme ahead of time (questionBank/distractors.ts).
  *
  * Linguistic Theory:
  * - Level 1 (Easy): Semantic Discontinuity - completely unrelated concepts
@@ -19,6 +19,8 @@
 
 import prisma from '../utils/prisma';
 import { WordData, getSimpleCategoryDisplayName } from './wordService';
+import { WORD_LENGTH_THRESHOLDS } from './wordSelectionService';
+import { posName } from '../utils/words';
 
 
 /**
@@ -50,16 +52,6 @@ export interface LinguistWrongDefinitionResult {
 }
 
 /**
- * Word length thresholds (matches existing system)
- */
-const WORD_LENGTH_THRESHOLDS = {
-  short: { min: 0, max: 7 },
-  medium: { min: 0, max: 14 },
-  long: { min: 0, max: 42 },
-  all: { min: 0, max: 200 }
-};
-
-/**
  * MAIN ENTRY POINT
  *
  * Get 3 wrong definitions using the linguist's 5-level difficulty system.
@@ -76,7 +68,6 @@ export async function getLinguistWrongDefinitions(
   filters: Partial<LinguistWrongDefinitionFilters> = {}
 ): Promise<LinguistWrongDefinitionResult[]> {
 
-  console.log(`[Linguist] Getting wrong definitions for "${correctWord.lemma}" at Level ${difficultyBand}`);
 
   // Initialize filter defaults
   const fullFilters: LinguistWrongDefinitionFilters = {
@@ -113,9 +104,6 @@ export async function getLinguistWrongDefinitions(
       wrongDefinitions = await getLevel3Distractors(correctWord, fullFilters);
   }
 
-  console.log(`[Linguist] Found ${wrongDefinitions.length} wrong definitions:`,
-    wrongDefinitions.map(w => `${w.word.lemma}(${w.strategy})`)
-  );
 
   return wrongDefinitions;
 }
@@ -133,7 +121,6 @@ async function getLevel1Distractors(
   filters: LinguistWrongDefinitionFilters
 ): Promise<LinguistWrongDefinitionResult[]> {
 
-  console.log(`[Linguist-L1] Getting random different-domain distractors`);
 
   const distractors: LinguistWrongDefinitionResult[] = [];
   const usedSynsetIds = new Set(filters.excludeSynsetIds);
@@ -173,7 +160,6 @@ async function getLevel2Distractors(
   filters: LinguistWrongDefinitionFilters
 ): Promise<LinguistWrongDefinitionResult[]> {
 
-  console.log(`[Linguist-L2] Getting grandparent-level distractors`);
 
   const distractors: LinguistWrongDefinitionResult[] = [];
   const usedSynsetIds = new Set(filters.excludeSynsetIds);
@@ -250,7 +236,6 @@ async function getLevel3Distractors(
   filters: LinguistWrongDefinitionFilters
 ): Promise<LinguistWrongDefinitionResult[]> {
 
-  console.log(`[Linguist-L3] Getting sibling/coordinate term distractors`);
 
   const distractors: LinguistWrongDefinitionResult[] = [];
   const usedSynsetIds = new Set(filters.excludeSynsetIds);
@@ -315,7 +300,6 @@ async function getLevel4Distractors(
   filters: LinguistWrongDefinitionFilters
 ): Promise<LinguistWrongDefinitionResult[]> {
 
-  console.log(`[Linguist-L4] Getting meronym/hypernym mix distractors`);
 
   const distractors: LinguistWrongDefinitionResult[] = [];
   const usedSynsetIds = new Set(filters.excludeSynsetIds);
@@ -420,7 +404,6 @@ async function getLevel5Distractors(
   filters: LinguistWrongDefinitionFilters
 ): Promise<LinguistWrongDefinitionResult[]> {
 
-  console.log(`[Linguist-L5] Getting micro-distinction near-synonyms`);
 
   const distractors: LinguistWrongDefinitionResult[] = [];
   const usedSynsetIds = new Set(filters.excludeSynsetIds);
@@ -600,7 +583,7 @@ async function getRandomDifferentDomain(
       lexdomainid: selected.lexdomainid,
       lexdomainname: selected.lexdomains.lexdomainname,
       pos: selected.pos,
-      posName: getPosName(selected.pos),
+      posName: posName(selected.pos),
       word_in_definition: calcDiff?.word_in_definition ?? null,
       def_num_chars: calcDiff?.def_char_count ?? null,
       overall_difficulty_score: calcDiff?.overall_difficulty_score ? Number(calcDiff.overall_difficulty_score) : null,
@@ -711,7 +694,7 @@ async function getRandomDescendants(
           lexdomainname: row.lexdomainname,
           simpleCategory,
           pos: row.pos,
-          posName: getPosName(row.pos),
+          posName: posName(row.pos),
           word_in_definition: row.word_in_definition,
           def_num_chars: row.def_char_count,
           overall_difficulty_score: row.overall_difficulty_score ? Number(row.overall_difficulty_score) : null,
@@ -816,7 +799,7 @@ async function getDirectSiblings(
             lexdomainid: synset.lexdomainid,
             lexdomainname: synset.lexdomains.lexdomainname,
             pos: synset.pos,
-            posName: getPosName(synset.pos),
+            posName: posName(synset.pos),
             word_in_definition: calcDiff?.word_in_definition ?? null,
             def_num_chars: calcDiff?.def_char_count ?? null,
             overall_difficulty_score: calcDiff?.overall_difficulty_score ? Number(calcDiff.overall_difficulty_score) : null,
@@ -910,7 +893,7 @@ async function getRelatedByLinkType(
             lexdomainid: synset.lexdomainid,
             lexdomainname: synset.lexdomains.lexdomainname,
             pos: synset.pos,
-            posName: getPosName(synset.pos),
+            posName: posName(synset.pos),
             word_in_definition: calcDiff?.word_in_definition ?? null,
             def_num_chars: calcDiff?.def_char_count ?? null,
             overall_difficulty_score: calcDiff?.overall_difficulty_score ? Number(calcDiff.overall_difficulty_score) : null,
@@ -1021,7 +1004,7 @@ async function getSameDomainWord(
       lexdomainid: selected.lexdomainid,
       lexdomainname: selected.lexdomains.lexdomainname,
       pos: selected.pos,
-      posName: getPosName(selected.pos),
+      posName: posName(selected.pos),
       word_in_definition: calcDiff?.word_in_definition ?? null,
       def_num_chars: calcDiff?.def_char_count ?? null,
       overall_difficulty_score: calcDiff?.overall_difficulty_score ? Number(calcDiff.overall_difficulty_score) : null,
@@ -1032,20 +1015,6 @@ async function getSameDomainWord(
   };
 }
 
-/**
- * Helper: Get full POS name from abbreviation
- */
-function getPosName(pos?: string): string | undefined {
-  if (!pos) return undefined;
-  const posMap: Record<string, string> = {
-    'n': 'noun',
-    'v': 'verb',
-    'a': 'adjective',
-    'r': 'adverb',
-    's': 'adjective'
-  };
-  return posMap[pos] || pos;
-}
 
 /**
  * Check if we have all 3 required wrong definitions

@@ -1,11 +1,5 @@
-import { useState, useEffect } from 'react';
+import { createContext, useContext, useState, useEffect } from 'react';
 import { AUTH_EXPIRED_EVENT, logOut } from '../services/api';
-
-/**
- * Who is playing. Everyone starts as a guest unless this device holds a
- * login; 'login' and 'signup' mean the player has asked for that screen.
- */
-export type AuthState = 'login' | 'signup' | 'authenticated' | 'guest';
 
 export interface User {
   id: number;
@@ -13,18 +7,32 @@ export interface User {
   username: string;
   name?: string;
   profilePicture?: string;
+  emailVerified?: boolean;
+  createdAt?: string;
+}
+
+/** Who is playing, and how to change that. Shared by every page through AuthProvider. */
+export interface AuthValue {
+  /** The logged-in player, or null for a guest */
+  user: User | null;
+  isAuthenticated: boolean;
+  isGuest: boolean;
+  /** Record a successful log in or sign up */
+  logIn: (user: User, accessToken: string) => void;
+  logOut: () => void;
+  updateUser: (user: User) => void;
 }
 
 const ACCESS_TOKEN_KEY = 'wordigo_access_token';
 const USER_KEY = 'wordigo_user';
 
 /** The login kept on this device, if there is a usable one. */
-function readStoredLogin(): { user: User; token: string } | null {
+function readStoredUser(): User | null {
   try {
     const token = localStorage.getItem(ACCESS_TOKEN_KEY);
     const storedUser = localStorage.getItem(USER_KEY);
     if (!token || !storedUser) return null;
-    return { user: JSON.parse(storedUser) as User, token };
+    return JSON.parse(storedUser) as User;
   } catch {
     // Unreadable: treat as logged out and clear it
     clearStoredLogin();
@@ -41,71 +49,54 @@ function clearStoredLogin() {
   }
 }
 
-export function useAuth() {
+/**
+ * The state behind AuthProvider. Everyone is a guest unless this device holds
+ * a login; logging in and signing up are pages, not states.
+ */
+export function useAuthState(): AuthValue {
   // Read once, before the first render, so a logged-in player never flashes
-  // through a guest or login screen
-  const [stored] = useState(readStoredLogin);
-  const [authState, setAuthState] = useState<AuthState>(stored ? 'authenticated' : 'guest');
-  const [user, setUser] = useState<User | null>(stored?.user ?? null);
-  const [accessToken, setAccessToken] = useState<string | null>(stored?.token ?? null);
+  // through a guest screen
+  const [user, setUser] = useState<User | null>(readStoredUser);
 
   // The API layer signals when a login can no longer be refreshed; from then
   // on the player is a guest (stored credentials are already cleared)
   useEffect(() => {
-    const handleAuthExpired = () => {
-      setUser(null);
-      setAccessToken(null);
-      setAuthState('guest');
-    };
+    const handleAuthExpired = () => setUser(null);
 
     window.addEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
   }, []);
 
-  const handleLoginSuccess = (userData: User, token: string) => {
-    setUser(userData);
-    setAccessToken(token);
-    setAuthState('authenticated');
-    localStorage.setItem(ACCESS_TOKEN_KEY, token);
-    localStorage.setItem(USER_KEY, JSON.stringify(userData));
-  };
-
-  const handleLogout = () => {
-    // Tell the server to forget the refresh token; the player is logged out
-    // here whether or not that request gets through
-    void logOut();
-    setUser(null);
-    setAccessToken(null);
-    setAuthState('guest');
-    clearStoredLogin();
-  };
-
-  const handleContinueAsGuest = () => {
-    setAuthState('guest');
-  };
-
-  const handleUpdateProfile = (updatedUser: User) => {
-    setUser(updatedUser);
-    localStorage.setItem(USER_KEY, JSON.stringify(updatedUser));
-  };
-
-  const switchToLogin = () => setAuthState('login');
-  const switchToSignup = () => setAuthState('signup');
-
   return {
-    authState,
     user,
-    accessToken,
-    isAuthenticated: authState === 'authenticated',
-    // Anyone without an account is a guest, including while they look at the
-    // login or sign-up screen
-    isGuest: authState !== 'authenticated',
-    handleLoginSuccess,
-    handleSignUpSuccess: handleLoginSuccess,
-    handleLogout,
-    handleContinueAsGuest,
-    handleUpdateProfile,
-    switchToLogin,
-    switchToSignup,
+    isAuthenticated: user !== null,
+    isGuest: user === null,
+    logIn: (userData, accessToken) => {
+      localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
+      localStorage.setItem(USER_KEY, JSON.stringify(userData));
+      setUser(userData);
+    },
+    logOut: () => {
+      // Tell the server to forget the refresh token; the player is logged out
+      // here whether or not that request gets through
+      void logOut();
+      clearStoredLogin();
+      setUser(null);
+    },
+    updateUser: (updatedUser) => {
+      localStorage.setItem(USER_KEY, JSON.stringify(updatedUser));
+      setUser(updatedUser);
+    },
   };
+}
+
+export const AuthContext = createContext<AuthValue | null>(null);
+
+/** Who is playing. Must be used inside AuthProvider. */
+export function useAuth(): AuthValue {
+  const value = useContext(AuthContext);
+  if (!value) {
+    throw new Error('useAuth must be used inside AuthProvider');
+  }
+  return value;
 }

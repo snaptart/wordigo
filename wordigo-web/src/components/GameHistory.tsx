@@ -3,12 +3,7 @@ import { getGameHistory } from '../services/api';
 import type { GameHistoryEntry, WordHistoryEntry } from '../types/index';
 import './GameHistory.css';
 import PageHeader from './PageHeader';
-
-interface GameHistoryProps {
-  onBack: () => void;
-  onMenuClick: () => void;
-  userId?: number;
-}
+import { useAuth } from '../hooks/useAuth';
 
 const GAMES_PER_PAGE = 10;
 
@@ -51,7 +46,8 @@ function describeEnding(game: GameHistoryEntry): string {
   return game.gameStatus;
 }
 
-function GameHistory({ onBack, onMenuClick, userId }: GameHistoryProps) {
+function GameHistory() {
+  const userId = useAuth().user?.id;
   const [games, setGames] = useState<GameHistoryEntry[]>([]);
   const [expandedGameId, setExpandedGameId] = useState<number | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
@@ -123,7 +119,7 @@ function GameHistory({ onBack, onMenuClick, userId }: GameHistoryProps) {
 
   return (
     <div className="page">
-      <PageHeader title="game his·to·ry" onBack={onBack} onMenuClick={onMenuClick} />
+      <PageHeader title="game his·to·ry" />
 
       <main className="page-main">
         {isLoading && <p className="page-empty">loading your games…</p>}

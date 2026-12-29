@@ -1,132 +1,115 @@
-# Wordigo - Vocabulary Quiz Web App
+# de·find·able
 
-A vocabulary quiz game featuring word-definition matching gameplay powered by WordNet 3.1.
+A dictionary game: you are shown a word and four definitions, and pick the right one. Three wrong answers end the run. Live at https://defindable.vercel.app.
 
-## Project Structure
+The repository is still called `wordigo`, the project's working name, and that name survives in table names and local-storage keys.
 
-This repository contains:
+## How it is built
 
-- **wordigo-backend/** - Node.js/Express backend API with PostgreSQL
-- **wordigo-web/** - Next.js web application
+| Part | What it is |
+| --- | --- |
+| `wordigo-web/` | The app: React 19, TypeScript and Vite, with React Router for pages. Plain CSS with shared tokens in `src/styles/`. |
+| `wordigo-backend/` | The API: Express and TypeScript, with Prisma for PostgreSQL. |
+| `api/index.ts` | Wraps the Express routes as one Vercel serverless function. |
+| Database | PostgreSQL on Neon. Holds WordNet 3.1, the question bank, accounts and game history. |
+| Hosting | Vercel serves the built web app as static files and `/api/*` from the serverless function (`vercel.json`). `main` is production. |
 
-## Features
+There is no Redis, no WebSocket server and no Next.js; older documents in this repository that mention them describe plans that were not built.
 
-### Core Gameplay
-- Random word selection from 147,478 words
-- Multiple-choice definition matching
-- Difficulty-based timer (25-75 seconds)
-- Strike system (3 strikes = game over)
+## How a game works
 
-### User Features
-- User accounts with authentication
-- Game history tracking
-- Statistics and analytics
-- Three difficulty levels
-- Daily challenges with streaks
+- **The server is the referee.** The browser gets a word and four definitions in display order. It answers with a position, and only then learns which was right. Scores, strikes, streaks and hints are all kept by the server (`wordigo-backend/src/services/gameService.ts`, with the rules themselves in `src/game/`).
+- **Questions come from a question bank.** `npm run generate:questions` builds every question ahead of time (a word plus a pool of fair wrong answers) into `wordigo_questions` and `wordigo_question_options`, applying the curation rules in `src/questionBank/`. A game then reads a handful of rows. If the bank cannot supply enough, a question is built live from the dictionary (`liveQuestionService.ts`), which is much slower.
+- **Difficulty bands 1 to 5** decide how close the wrong answers sit to the right one, as `difficulty_rules.md` lays out, and how many points a word is worth.
+- **Scoring** is the same for guests and accounts: word band × (10 + streak bonus), a quarter off per winnow hint, nothing for a divulged word (`src/game/scoring.ts`).
+- **Word Categories** in Settings are the only thing that decides which kinds of words, and names of people and places, a player is asked. Accounts save them on the server; guests keep them on their device.
+- **Runs can be resumed.** A run stays open until it ends, so a refresh or the back button loses nothing (`GET /api/game/current`).
 
-### Multiplayer
-- Head-to-head competition
-- Real-time matchmaking
-- Global and friend leaderboards
-- Live game state synchronization
+## Running it locally
 
-## Quick Start
+You need Node.js 20 or later and a PostgreSQL database with the WordNet data and the migrations applied.
 
-### Prerequisites
-- Node.js 18+
-- PostgreSQL 14+
-- Redis 7+
+```bash
+# API, on http://localhost:3000
+cd wordigo-backend
+npm install
+cp .env.example .env        # then set DATABASE_URL and JWT_SECRET
+npx prisma generate
+npx ts-node --transpile-only src/index.ts
 
-### Backend Setup
+# Web app, on http://localhost:5173
+cd wordigo-web
+npm install
+VITE_API_URL=http://localhost:3000/api npm run dev
+```
+
+`npm run dev` in the backend restarts on file changes, which can restart the server mid-test; the `ts-node` command above does not.
+
+**The `.env` in `wordigo-backend` may point at the production database.** Check before running anything that writes.
+
+## Database changes
+
+Schema changes are plain SQL files in `wordigo-backend/migrations/`, written to be additive and safe to re-run. The ones the current code needs are listed, in order, in `scripts/applyMigration.ts`.
 
 ```bash
 cd wordigo-backend
-npm install
-cp .env.example .env
-# Edit .env with your database credentials
-npm run db:push
-npm run import:wordnet
-npm run dev
+npm run migrate:sql -- --all            # show what would run, change nothing
+npm run migrate:sql -- --all --apply    # run them
 ```
 
-### Web App Setup
+After changing `prisma/schema.prisma` by hand to match, run `npx prisma generate`. Do not run `prisma format`: it rewrites the whole schema file. `.gitignore` excludes `*.sql`, so a new migration needs `git add -f`.
+
+## Checks
 
 ```bash
+cd wordigo-backend
+npx tsc --noEmit                 # type-check
+npm test                         # unit tests: scoring, strikes, adaptive difficulty, syllables, the question bank
+npm run check:guest              # plays guest games over HTTP against a running API
+npm run check:hints -- <account> # hints and adaptive difficulty, as a test account
+npm run check:categories         # Word Categories and the question bank (read-only)
+npm run check:reset -- <account> # password reset, as a test account
+
 cd wordigo-web
-npm install
-npm run dev
+npm run build                    # type-check and build
+npm run lint
 ```
 
-See individual README files in each directory for detailed setup instructions.
+The `check:` scripts play real games against whatever database `DATABASE_URL` points at. The ones that take an account only run as `testuser` or an account whose name starts `claudetest` or `localtest`.
 
-## Development Phases
+## Optional features
 
-### ✅ Phase 1: Setup & Database (Current)
-- [x] Project structure created
-- [x] Backend boilerplate (Express + Prisma)
-- [x] Frontend boilerplate (Next.js web app)
-- [x] Prisma schema for WordNet database
-- [x] Database import script
-- [ ] Core word selection API
-- [ ] Basic quiz UI
+These are built but stay switched off, and hidden in the app, until their environment variables are set. `GET /api/config` reports what is on.
 
-### Phase 2: MVP - Core Quiz
-- [ ] Word selection algorithm
-- [ ] Wrong definition matching logic
-- [ ] Timer component
-- [ ] Strike counter
-- [ ] Game flow implementation
+| Feature | Variables |
+| --- | --- |
+| Password reset by email (sent through [Resend](https://resend.com)) | `RESEND_API_KEY`, `EMAIL_FROM`, and `APP_URL` for the link |
 
-### Phase 3: User Accounts & History
-- [ ] Authentication (JWT)
-- [ ] User registration/login
-- [ ] Game history storage
-- [ ] Statistics dashboard
+`wordigo-backend/.env.example` describes every variable.
 
-### Phase 4: Difficulty & Challenges
-- [ ] Readability scoring
-- [ ] Difficulty level filtering
-- [ ] Daily challenge generator
-- [ ] Streak tracking
-- [ ] Notifications
+## Where things are
 
-### Phase 5: Multiplayer
-- [ ] Socket.io integration
-- [ ] Matchmaking system
-- [ ] Real-time game rooms
-- [ ] Leaderboards
-- [ ] Friend challenges
+```
+api/index.ts                     Vercel entry point for the API
+wordigo-backend/
+  src/routes/index.ts            every endpoint
+  src/controllers/               request handling
+  src/services/                  game, question bank, accounts, word lookup
+  src/game/                      the rules: scoring, strikes, adaptive difficulty (pure, unit-tested)
+  src/questionBank/              curation rules and question generation (pure, unit-tested)
+  scripts/generateQuestions.ts   builds the question bank
+  scripts/checks/                the rule checks
+  migrations/                    SQL migrations
+  prisma/schema.prisma           database schema
+wordigo-web/
+  src/App.tsx                    the routes
+  src/components/                pages and game screen
+  src/hooks/useGame.ts           the state of a run
+  src/services/                  API client, settings, sound
+  src/styles/                    tokens (variables.css) and the shared page look (page.css)
+difficulty_rules.md              how wrong answers are chosen at each difficulty
+```
 
-## Tech Stack
+## Data sources
 
-**Backend:**
-- Express.js (Node.js framework)
-- PostgreSQL (database)
-- Prisma (ORM)
-- Redis (caching)
-- Socket.io (real-time)
-- JWT (authentication)
-
-**Frontend:**
-- Next.js (React framework)
-- TypeScript
-- Tailwind CSS (styling)
-- Zustand (state management)
-
-## Database
-
-The app uses WordNet 3.1, a lexical database containing:
-- 147,478 unique words
-- ~206,941 senses (word meanings)
-- ~117,659 synsets (synonym groups)
-- 45 lexical domains (semantic categories)
-
-
-## License
-
-MIT
-
-## Credits
-
-- WordNet 3.1 lexical database from Princeton University
-- Original Wordigo web app concept
+Words, definitions, examples and the links between meanings are from WordNet 3.1 (Princeton University). Syllable counts are from the CMU Pronouncing Dictionary (Carnegie Mellon University).

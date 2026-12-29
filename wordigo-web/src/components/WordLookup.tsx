@@ -5,11 +5,6 @@ import { lookupWord } from '../services/api';
 import type { WordLookupResponse } from '../services/api';
 import axios from 'axios';
 
-interface WordLookupProps {
-  onBack: () => void;
-  onMenuClick: () => void;
-}
-
 type Definitions = WordLookupResponse['definitions'];
 
 // Nouns first, then verbs, adjectives (two kinds in the data) and adverbs
@@ -34,7 +29,7 @@ function groupByPartOfSpeech(definitions: Definitions): Array<{ pos: string; pos
     .map(([pos, group]) => ({ pos, posName: group[0].posName, definitions: group }));
 }
 
-const WordLookup: React.FC<WordLookupProps> = ({ onBack, onMenuClick }) => {
+const WordLookup: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [wordDetails, setWordDetails] = useState<WordLookupResponse | null>(null);
@@ -68,7 +63,7 @@ const WordLookup: React.FC<WordLookupProps> = ({ onBack, onMenuClick }) => {
 
   return (
     <div className="page">
-      <PageHeader title="word look·up" onBack={onBack} onMenuClick={onMenuClick} />
+      <PageHeader title="word look·up" />
 
       <main className="page-main">
         <form className="lookup-form" onSubmit={handleSearch} role="search">

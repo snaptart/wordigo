@@ -1,15 +1,10 @@
 import React from 'react';
 import PageHeader from './PageHeader';
 
-interface AboutProps {
-  onBack: () => void;
-  onMenuClick: () => void;
-}
-
 /** What the game is and where its words come from. */
-const About: React.FC<AboutProps> = ({ onBack, onMenuClick }) => (
+const About: React.FC = () => (
   <div className="page">
-    <PageHeader title="a·bout" onBack={onBack} onMenuClick={onMenuClick} />
+    <PageHeader title="a·bout" />
 
     <main className="page-main">
       <section className="entry">

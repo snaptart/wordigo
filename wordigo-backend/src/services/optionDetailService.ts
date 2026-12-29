@@ -13,7 +13,8 @@
 
 import prisma from '../utils/prisma';
 import { getBankOptionDetails } from './questionBankService';
-import { fetchPronunciationData, getPosName, getSimpleCategoryDisplayName } from './wordService';
+import { fetchPronunciationData, getSimpleCategoryDisplayName } from './wordService';
+import { posName, displayWordOfSense } from '../utils/words';
 
 export interface OptionDetail {
   word: string;
@@ -152,9 +153,7 @@ async function describeSenses(senseIds: number[]): Promise<Map<number, OptionDet
   const described = await Promise.all(
     senses.map(async (sense): Promise<[number, OptionDetail]> => {
       const difficulty = sense.wordigo_difficulty_calculated;
-      const word = sense.casedwordid && sense.casedwordid > 0 && sense.casedwords?.cased
-        ? sense.casedwords.cased
-        : sense.words.lemma;
+      const word = displayWordOfSense(sense);
 
       const [pronunciation, simpleCategory] = await Promise.all([
         fetchPronunciationData(word),
@@ -164,7 +163,7 @@ async function describeSenses(senseIds: number[]): Promise<Map<number, OptionDet
       return [sense.senseid, {
         word,
         pos: sense.synsets.pos,
-        posName: getPosName(sense.synsets.pos),
+        posName: posName(sense.synsets.pos),
         ipa: pronunciation?.ipa,
         syllables: pronunciation?.syllables,
         formattedSyllables: pronunciation?.formattedSyllables,

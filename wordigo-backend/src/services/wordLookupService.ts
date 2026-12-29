@@ -7,6 +7,7 @@
 import prisma from '../utils/prisma';
 import type { WordLookupResponse } from '../controllers/wordLookupController';
 import { buildPronunciationData } from '../utils/pronunciationBuilder';
+import { posName } from '../utils/words';
 
 
 /**
@@ -17,7 +18,6 @@ export async function lookupWord(
   userId?: number
 ): Promise<WordLookupResponse | null> {
   try {
-    console.log('lookupWord service called with:', word, userId);
 
     // Find the word in the database
     const wordRecord = await prisma.words.findFirst({
@@ -26,7 +26,6 @@ export async function lookupWord(
       },
     });
 
-    console.log('Word record found:', wordRecord);
 
     if (!wordRecord) {
       return null;
@@ -52,23 +51,10 @@ export async function lookupWord(
       take: 10, // Limit to first 10 senses to avoid huge responses
     });
 
-    console.log(`Found ${senses.length} senses`);
 
     if (senses.length === 0) {
       return null;
     }
-
-    // Helper function to get POS full name
-    const getPosName = (pos: string): string => {
-      const posMap: Record<string, string> = {
-        'n': 'noun',
-        'v': 'verb',
-        'a': 'adjective',
-        'r': 'adverb',
-        's': 'adjective'
-      };
-      return posMap[pos] || pos;
-    };
 
     // Extract definitions with examples and POS
     const definitions = senses
@@ -79,10 +65,9 @@ export async function lookupWord(
         example: sense.synsets.samples?.[0]?.sample || undefined,
         lexdomainName: sense.synsets.lexdomains?.lexdomainname || 'Unknown',
         pos: sense.synsets.pos,
-        posName: getPosName(sense.synsets.pos),
+        posName: posName(sense.synsets.pos),
       }));
 
-    console.log(`Extracted ${definitions.length} definitions`);
 
     // Collect all unique examples from all senses
     const allExamples = senses
@@ -93,7 +78,6 @@ export async function lookupWord(
       .filter((example): example is string => example !== null && example !== undefined)
       .slice(0, 5); // Limit to 5 examples
 
-    console.log(`Collected ${allExamples.length} examples`);
 
     // Calculate average difficulty
     const difficultyScores = senses

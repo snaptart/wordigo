@@ -206,6 +206,23 @@
   line-height: 1.5;
 }
 
+/* A mode that is not ready yet says so */
+.mode-soon,
+.mode-resume {
+  display: block;
+  margin-top: 0.5em;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-sm);
+  font-style: italic;
+  color: var(--color-text-secondary);
+}
+
+/* A run left open: the card carries it on */
+.mode-resume {
+  font-size: var(--font-size-base);
+  color: var(--color-text-black);
+}
+
 /* Legacy mode title (fallback) */
 .mode-title {
   font-size: var(--font-size-3xl);

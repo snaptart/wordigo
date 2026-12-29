@@ -201,6 +201,26 @@ function withoutDefinition(option: BankOption): Omit<BankOption, 'definition'> {
   return rest;
 }
 
+/**
+ * The banked options for some senses, by sense id. Senses the bank does not
+ * hold are left out, and so is everything if the bank cannot be read.
+ */
+export async function getBankOptions(senseIds: number[]): Promise<Map<number, BankOption>> {
+  if (senseIds.length === 0 || process.env.QUESTION_BANK === 'off' || Date.now() < unavailableUntil) {
+    return new Map();
+  }
+
+  try {
+    return await fetchOptions(senseIds);
+  } catch (error) {
+    console.warn(
+      '[QuestionBank] Could not read options:',
+      error instanceof Error ? error.message.split('\n').pop() : error
+    );
+    return new Map();
+  }
+}
+
 async function fetchOptions(senseIds: number[]): Promise<Map<number, BankOption>> {
   const rows = await prisma.$queryRawUnsafe<OptionRow[]>(
     `SELECT senseid, payload FROM wordigo_question_options WHERE senseid = ANY($1::int[])`,

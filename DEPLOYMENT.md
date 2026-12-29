@@ -1,5 +1,7 @@
 # Wordigo Deployment Guide - Render
 
+> **Out of date.** The project moved from Render to Vercel. The current setup is described in [README.md](README.md); this guide is kept only as a record of the old one.
+
 This guide will help you deploy Wordigo to Render for user testing.
 
 ## Prerequisites

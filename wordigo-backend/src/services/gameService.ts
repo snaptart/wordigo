@@ -12,16 +12,18 @@
 
 import { Prisma } from '@prisma/client';
 import prisma from '../utils/prisma';
-import { GameWord, getRandomWord, getPosName } from './wordService';
+import { GameWord, fetchPronunciationData } from './wordService';
+import { buildLiveQuestion } from './liveQuestionService';
+import { posName, displayWordOfSense } from '../utils/words';
 import {
   resolveWordSelection,
   resolveDeviceSelection,
-  getRandomWordForSelection,
   WORD_LENGTH_THRESHOLDS,
   ResolvedWordSelection,
   DeviceSettings,
 } from './wordSelectionService';
-import { getBankQuestions, ServedQuestion } from './questionBankService';
+import { getBankQuestions, getBankOptions, ServedQuestion } from './questionBankService';
+import { timerForDefinition } from '../questionBank/generator';
 import { saveAdaptiveBand, getUserPreferences } from './userPreferencesService';
 import { loadOptionDetails, OptionDetail } from './optionDetailService';
 import { displayOrder, winnowOrder } from '../utils/optionOrder';
@@ -191,7 +193,7 @@ export async function getDetailedGameHistory(
     const sense = senseById.get(senseId);
     return {
       senseid: senseId,
-      word: sense ? displayWord(sense) : 'Unknown',
+      word: sense ? displayWordOfSense(sense) : 'Unknown',
       definition: sense?.synsets.definition ?? 'Unknown',
       difficultyBand: sense?.wordigo_difficulty_calculated?.difficulty_band ?? null,
       difficultyScore: sense?.wordigo_difficulty_calculated?.overall_difficulty_score ?? null,
@@ -448,7 +450,7 @@ async function generateWords(
   // several database round trips, and building them one after another was
   // what made starting a game take many seconds.
   const buildOne = (): Promise<GameWord> =>
-    selection ? getRandomWordForSelection(selection) : getRandomWord(band);
+    buildLiveQuestion(selection ?? { difficultyBand: band, wordLengthFilter: 'all', allowObscureWords: true });
 
   let attemptsLeft = (count - words.length) * 4; // bounded, so a bad filter can't loop forever
   let lastError: unknown;
@@ -522,6 +524,8 @@ async function issueWords(
 
 interface StartGameParams {
   difficulty: string;
+  /** Which kind of game (default 'endless') */
+  mode?: GameMode;
   userId?: number;
   sessionId: string;
   timerEnabled?: boolean;
@@ -625,6 +629,10 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
         }),
   ]);
 
+  // A player has one open run per mode: close any earlier one, banking its score
+  const mode: GameMode = params.mode ?? 'endless';
+  await closeEarlierRuns({ userId: userId ?? undefined, sessionId: params.sessionId }, mode);
+
   // Create the game record and build its questions at the same time
   const [game, words] = await Promise.all([
     prisma.wordigo_games.create({
@@ -632,6 +640,7 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
         userID: userId,
         phpSessionID: params.sessionId,
         difficulty: params.difficulty,
+        mode,
         totalWords: START_BATCH_SIZE,
         timeLimit: preset.timeLimit,
         timerEnabled,
@@ -677,6 +686,166 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
     adaptive,
     words: issuedWords,
   };
+}
+
+/**
+ * RESUMING A RUN
+ *
+ * A run stays open until it is ended (three strikes, "end run", time up), so
+ * refreshing the page or pressing the browser's back button loses nothing:
+ * the client asks for the caller's open run and carries on from the first
+ * word not yet answered. A player has one open run per mode; starting another
+ * closes the earlier one and banks its score.
+ */
+
+export type GameMode = 'endless';
+export const GAME_MODES: GameMode[] = ['endless'];
+
+/** A run can be picked up again for this long after it was started. */
+const RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** The open games of one player in one mode: an account's, or a guest session's. */
+function openGamesOf(caller: GameCaller, mode: string): Prisma.wordigo_gamesWhereInput {
+  return {
+    gameStatus: 'in_progress',
+    mode,
+    // Games from before runs could be resumed have no band; they are left alone
+    band: { not: null },
+    ...(caller.userId
+      ? { userID: caller.userId }
+      : { userID: null, phpSessionID: caller.sessionId ?? '' }),
+  };
+}
+
+/** Close a player's open runs in a mode, banking what each had scored. */
+async function closeEarlierRuns(caller: GameCaller, mode: string): Promise<void> {
+  if (!caller.userId && !caller.sessionId) return;
+
+  const open = await prisma.wordigo_games.findMany({
+    where: openGamesOf(caller, mode),
+    select: { id: true },
+  });
+
+  for (const game of open) {
+    await finalizeGame(game.id, 'quit', 0);
+  }
+}
+
+/** A question waiting to be answered in a resumed run. */
+export interface ResumedWord extends ClientWord {
+  /** Positions already ruled out by winnow hints */
+  winnowed: number[];
+  /** The entries for this word were shown before it was answered */
+  divulged: boolean;
+}
+
+export interface ResumableGame {
+  gameId: number;
+  mode: string;
+  difficulty: string;
+  band: number;
+  adaptive: boolean;
+  strikes: number;
+  sessionScore: number;
+  streak: number;
+  hintsRemaining: number;
+  /** Words answered so far */
+  wordsCompleted: number;
+  correctWords: number;
+  /** The words issued and not yet answered, in the order to ask them */
+  words: ResumedWord[];
+}
+
+/**
+ * The caller's open run in a mode, ready to carry on, or null if there is none.
+ */
+export async function getCurrentGame(caller: GameCaller, mode: string): Promise<ResumableGame | null> {
+  if (!caller.userId && !caller.sessionId) return null;
+
+  const game = await prisma.wordigo_games.findFirst({
+    where: {
+      ...openGamesOf(caller, mode),
+      createdAt: { gte: new Date(Date.now() - RESUME_WINDOW_MS) },
+    },
+    orderBy: { id: 'desc' },
+  });
+
+  if (!game) return null;
+
+  const waiting = await prisma.wordigo_history.findMany({
+    where: { wordigoGameID: game.id, senseidSelected: null },
+    orderBy: { wordigoHistoryID: 'asc' },
+  });
+
+  return {
+    gameId: game.id,
+    mode: game.mode,
+    difficulty: game.difficulty,
+    band: clampBand(game.band),
+    adaptive: game.adaptive,
+    strikes: strikesOf(game),
+    sessionScore: game.session_score || 0,
+    streak: game.current_streak,
+    hintsRemaining: game.userID ? Math.max(0, game.hints_remaining || 0) : 0,
+    wordsCompleted: game.wordsCompleted,
+    correctWords: game.correctWords,
+    words: await rebuildClientWords(waiting),
+  };
+}
+
+/**
+ * Turn stored history rows back into the questions the client was sent: the
+ * same definitions in the same order, with the hints already used on them.
+ */
+async function rebuildClientWords(
+  rows: Array<IssuedOptions & { wordigoHistoryID: number; band: number | null; hints_used: number; divulged: boolean; wordigoTts: number | null }>
+): Promise<ResumedWord[]> {
+  if (rows.length === 0) return [];
+
+  const senseIds = new Set<number>();
+  for (const row of rows) {
+    for (const senseId of storedDisplayOrder(row)) senseIds.add(senseId);
+  }
+
+  // Bank questions have everything stored; anything built live is read from the dictionary
+  const banked = await getBankOptions(Array.from(senseIds));
+  const missing = Array.from(senseIds).filter(senseId => !banked.has(senseId));
+  const fromDictionary = missing.length === 0 ? [] : await prisma.senses.findMany({
+    where: { senseid: { in: missing } },
+    include: { words: true, synsets: true, casedwords: true },
+  });
+  const dictionary = new Map(fromDictionary.map(sense => [sense.senseid, sense]));
+
+  const definitionOf = (senseId: number): string =>
+    banked.get(senseId)?.definition ?? dictionary.get(senseId)?.synsets.definition ?? '';
+
+  const words: ResumedWord[] = [];
+  for (const row of rows) {
+    const order = storedDisplayOrder(row);
+    const bankedWord = banked.get(row.senseid);
+    const dictionaryWord = dictionary.get(row.senseid);
+    if (!bankedWord && !dictionaryWord) continue; // the sense no longer exists: skip the question
+
+    const word = bankedWord?.word ?? displayWordOfSense(dictionaryWord!);
+    const pos = bankedWord?.pos ?? dictionaryWord!.synsets.pos;
+    const definition = definitionOf(row.senseid);
+    const removed = winnowOrder(row.wordigoHistoryID, storedWrongSenseIds(row)).slice(0, row.hints_used);
+
+    words.push({
+      historyId: row.wordigoHistoryID,
+      word,
+      pos,
+      posName: posName(pos),
+      pronunciation: bankedWord ? bankedWord.pronunciation : await fetchPronunciationData(word),
+      definitions: order.map(definitionOf),
+      timer: timerForDefinition(definition),
+      band: clampBand(row.band ?? bankedWord?.difficulty_band),
+      winnowed: removed.map(senseId => order.indexOf(senseId)).filter(index => index >= 0),
+      divulged: row.divulged,
+    });
+  }
+
+  return words;
 }
 
 /**
@@ -1210,26 +1379,16 @@ async function buildGameResults(gameId: number): Promise<CompleteGameResult> {
     reason: (game.failReason as CompleteReason) || 'completed',
     bestStreak: game.best_streak,
     missedWords: missed.map(row => ({
-      word: displayWord(row.correctSense),
-      posName: getPosName(row.correctSense.synsets.pos),
+      word: displayWordOfSense(row.correctSense),
+      posName: posName(row.correctSense.synsets.pos),
       definition: row.correctSense.synsets.definition,
       chosenDefinition: row.selectedSense?.synsets.definition,
-      chosenWord: row.selectedSense ? displayWord(row.selectedSense) : undefined,
+      chosenWord: row.selectedSense ? displayWordOfSense(row.selectedSense) : undefined,
     })),
     totalPointsAllTime: game.userID ? user?.total_points_all_time || 0 : undefined,
   };
 }
 
-/** A sense's word as shown to players: the capitalised form for names. */
-function displayWord(sense: {
-  casedwordid: number | null;
-  casedwords: { cased: string } | null;
-  words: { lemma: string };
-}): string {
-  return sense.casedwordid && sense.casedwordid > 0 && sense.casedwords?.cased
-    ? sense.casedwords.cased
-    : sense.words.lemma;
-}
 
 /**
  * Complete a game and return its results.
