@@ -18,6 +18,17 @@
  * A pack only ever asks words that are already in the question bank, so it
  * cannot add a word to the game. Its words are worked out from the
  * definition the first time it is needed and remembered.
+ *
+ * A concept sometimes pulls in words that do not belong to the theme: the
+ * dictionary files "shandy" and "syllabub" under small amounts (as servings),
+ * and "anthill" under natural elevations. A theme can name what to leave out:
+ * a concept beneath its own (`without`), which goes with everything under it,
+ * or a single word (`withoutWords`). Every theme's list was read before it
+ * was shipped; read it again after changing one (the list is printed by
+ * `npm run check:themes`).
+ *
+ * How far a player has got through a pack is not kept anywhere: it is read
+ * from their personal lexicon each time (see game/packRun.ts).
  */
 
 export interface PackRoot {
@@ -40,6 +51,10 @@ export interface PackDefinition {
   definition: string;
   /** theme: the concepts whose words make up the pack */
   roots?: PackRoot[];
+  /** theme: concepts beneath those that do not belong. Their own words are left out, and everything under them. */
+  without?: PackRoot[];
+  /** theme: single words that do not belong, lower case */
+  withoutWords?: string[];
   /** list: the words themselves, lower case */
   words?: string[];
   /** list: where the list came from, and the licence it is used under */
@@ -91,6 +106,94 @@ export const THEME_PACKS: PackDefinition[] = [
     pos: 'plural noun',
     definition: 'air in motion, by the names sailors and poets gave it',
     roots: [{ lemma: 'wind', pos: 'n', definitionIncludes: 'air moving' }],
+    premium: true,
+  },
+  {
+    key: 'sounds',
+    kind: 'theme',
+    headword: 'kinds of sound',
+    pos: 'verb',
+    definition: 'to make a noise, and to say which: to clang, to sough, to tintinnabulate',
+    roots: [{ lemma: 'sound', pos: 'v', definitionIncludes: 'make a certain noise or sound' }],
+    premium: true,
+  },
+  {
+    key: 'deceivers',
+    kind: 'theme',
+    headword: 'swin·dlers and de·ceiv·ers',
+    pos: 'plural noun',
+    definition: 'those who lead you to believe what is not so: the charlatan, the shill, the mountebank',
+    roots: [{ lemma: 'deceiver', pos: 'n', definitionIncludes: 'leads you to believe something that is not true' }],
+    premium: true,
+  },
+  {
+    key: 'spirits',
+    kind: 'theme',
+    headword: 'spir·its and mon·sters',
+    pos: 'plural noun',
+    definition: 'beings nobody has met and everybody has heard of: the banshee, the kelpie, the manticore',
+    roots: [
+      { lemma: 'spiritual being', pos: 'n', definitionIncludes: 'an incorporeal being believed to have powers' },
+      { lemma: 'imaginary being', pos: 'n', definitionIncludes: 'a creature of the imagination' },
+    ],
+    // The people in novels are imaginary beings too, to the dictionary
+    without: [{ lemma: 'character', pos: 'n', definitionIncludes: 'an imaginary person represented in a work of fiction' }],
+    premium: true,
+  },
+  {
+    key: 'land',
+    kind: 'theme',
+    headword: 'lay of the land',
+    pos: 'noun',
+    definition: 'where the ground rises, where it dips and where the water lies: a butte, a corrie, a tarn',
+    roots: [
+      { lemma: 'natural elevation', pos: 'n', definitionIncludes: 'a raised or elevated geological formation' },
+      { lemma: 'natural depression', pos: 'n', definitionIncludes: 'a sunken or depressed geological formation' },
+      { lemma: 'body of water', pos: 'n', definitionIncludes: "the part of the earth's surface covered with water" },
+    ],
+    without: [
+      // Holes rather than landforms: burrows, potholes, the divot a golf club leaves
+      { lemma: 'hollow', pos: 'n', definitionIncludes: 'a depression hollowed out of solid matter' },
+      // The work of ants and moles
+      { lemma: 'anthill', pos: 'n', definitionIncludes: 'a mound of earth made by ants' },
+      { lemma: 'molehill', pos: 'n', definitionIncludes: 'a mound of earth made by moles' },
+      // On Mars, and not there either
+      { lemma: 'canal', pos: 'n', definitionIncludes: 'an indistinct surface feature of Mars' },
+    ],
+    premium: true,
+  },
+  {
+    key: 'amounts',
+    kind: 'theme',
+    headword: 'small and large a·mounts',
+    pos: 'plural noun',
+    definition: 'how much, without ever saying how much: a smidgen, a modicum, oodles',
+    roots: [
+      { lemma: 'small indefinite quantity', pos: 'n', definitionIncludes: 'an indefinite quantity that is below average size' },
+      { lemma: 'large indefinite quantity', pos: 'n', definitionIncludes: 'an indefinite quantity that is above the average in size' },
+    ],
+    // Servings of food and drink: a cutlet, a shandy, a syllabub
+    without: [{ lemma: 'helping', pos: 'n', definitionIncludes: 'an individual quantity of food or drink taken as part of a meal' }],
+    // An obscenity; a teardrop; things to chew or dip; "something reduced to its minimal form"
+    withoutWords: ['diddlyshit', 'tear', 'chaw', 'sop', 'sops', 'skeleton'],
+    premium: true,
+  },
+  {
+    key: 'faultfinding',
+    kind: 'theme',
+    headword: 'ways of find·ing fault',
+    pos: 'verb',
+    definition: 'to say that something is wrong, from a mild word to a roasting: to chide, to decry, to excoriate',
+    roots: [{ lemma: 'criticize', pos: 'v', definitionIncludes: 'find fault with; express criticism of' }],
+    premium: true,
+  },
+  {
+    key: 'insults',
+    kind: 'theme',
+    headword: 'in·sults and rude·ness',
+    pos: 'plural noun',
+    definition: 'disrespect put into words, or into a curl of the lip: a jeer, a calumny, a sneer',
+    roots: [{ lemma: 'discourtesy', pos: 'n', definitionIncludes: 'an expression of lack of respect' }],
     premium: true,
   },
 ];

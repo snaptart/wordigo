@@ -186,6 +186,9 @@ export async function start(req: Request, res: Response) {
       durationSeconds: req.body.durationSeconds,
       packKey: req.body.packKey,
       reviewSenseIds: req.body.senseIds,
+      // A guest's lexicon is on their device: for a themed run it says which of the pack's words it knows and has missed
+      packKnownSenseIds: req.body.knownSenseIds,
+      packMissedSenseIds: req.body.missedSenseIds,
     });
 
     res.json({
