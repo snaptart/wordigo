@@ -3,6 +3,13 @@
  *
  * Read-only. Eight queries, roughly a million small rows in all; used by the
  * offline generator, never by the API.
+ *
+ * Every query is ordered. The generator makes seeded random choices as it
+ * walks the dictionary, so the order it meets things in decides those
+ * choices; left to the database, that order can change from one run to the
+ * next (a parallel scan, a table rewritten by maintenance), and with it which
+ * borderline words find three fair wrong answers. Ordered, the same data and
+ * the same seed always build the same bank.
  */
 
 import type { PrismaClient } from '@prisma/client';
@@ -13,6 +20,7 @@ export async function loadLexicon(prisma: PrismaClient): Promise<Lexicon> {
     prisma.$queryRawUnsafe<Array<{ synsetId: number; pos: string; definition: string; lexdomainId: number }>>(`
       SELECT synsetid AS "synsetId", pos, definition, lexdomainid AS "lexdomainId"
       FROM synsets
+      ORDER BY synsetid
     `),
 
     prisma.$queryRawUnsafe<LexSense[]>(`
@@ -30,6 +38,7 @@ export async function loadLexicon(prisma: PrismaClient): Promise<Lexicon> {
       JOIN words w ON w.wordid = s.wordid
       LEFT JOIN casedwords cw ON cw.casedwordid = s.casedwordid AND s.casedwordid > 0
       LEFT JOIN wordigo_difficulty_calculated d ON d.senseid = s.senseid
+      ORDER BY s.senseid
     `),
 
     prisma.$queryRawUnsafe<Array<{ from: number; to: number; link: string }>>(`
@@ -37,6 +46,7 @@ export async function loadLexicon(prisma: PrismaClient): Promise<Lexicon> {
       FROM semlinks sl
       JOIN linktypes lt ON lt.linkid = sl.linkid
       WHERE lt.link = ANY($1::text[])
+      ORDER BY sl.synset1id, sl.linkid, sl.synset2id
     `, LOADED_LINK_TYPES),
 
     // Some words have several pronunciations; keep the first, as the live lookup does
@@ -62,6 +72,7 @@ export async function loadLexicon(prisma: PrismaClient): Promise<Lexicon> {
     prisma.$queryRawUnsafe<Array<{ lexdomainId: number; name: string }>>(`
       SELECT lexdomainid AS "lexdomainId", lexdomainname AS name
       FROM lexdomains
+      ORDER BY lexdomainid
     `),
 
     // Links between words: derivations (germaneness -> germane), antonyms, pertainyms
@@ -71,6 +82,7 @@ export async function loadLexicon(prisma: PrismaClient): Promise<Lexicon> {
       FROM lexlinks ll
       JOIN linktypes lt ON lt.linkid = ll.linkid
       WHERE lt.link = ANY($1::text[])
+      ORDER BY ll.word1id, ll.synset1id, ll.linkid, ll.word2id, ll.synset2id
     `, LOADED_WORD_LINK_TYPES),
   ]);
 
