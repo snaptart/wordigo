@@ -8,6 +8,7 @@ docs/
 *.png
 *.PNG
 !wordigo-web/src/assets/**
+!wordigo-web/public/**
 *.webp
 wordigo-backend/dist/
 wordigo-backend/src/sockets/
