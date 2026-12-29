@@ -15,11 +15,13 @@
  * gets one of their definitions: a trap for the player who half-knows the word.
  *
  * Every wrong answer has the same part of speech as the word, never mentions
- * the word, and is never another real meaning of the word.
+ * the word, and is never another real meaning of the word. None is a retired
+ * meaning, and none is shown under a retired word (retiredWords.ts): the
+ * reveal names the word each wrong definition belongs to.
  */
 
 import { Lexicon, LexSense, LexSynset, SemanticLink } from './lexicon';
-import { distractorRejection, normalizePos } from './curation';
+import { distractorRejection, isUsableDistractorSense, normalizePos } from './curation';
 import { DISTRACTORS_PER_QUESTION, drawCap, poolCap } from './draw';
 
 export { DISTRACTORS_PER_QUESTION };
@@ -121,9 +123,9 @@ export function pickDistractors(
     const definitionKey = synset.definition.trim().toLowerCase();
     if (usedDefinitions.has(definitionKey)) return false;
 
-    const sense = shownAs && !usedLemmas.has(shownAs.lemma.toLowerCase())
-      ? shownAs
-      : shownAs ? null : representativeSense(synset, usedLemmas);
+    const sense = shownAs
+      ? (!usedLemmas.has(shownAs.lemma.toLowerCase()) && isUsableDistractorSense(shownAs, synset) ? shownAs : null)
+      : representativeSense(synset, usedLemmas);
     if (!sense) return false;
 
     picks.push({ synset, sense, strategy });
@@ -266,7 +268,7 @@ export function pickDistractors(
 
 /**
  * The word to show for a wrong answer: the most common plain word in the
- * synset that has not already been used in this question.
+ * synset that has not already been used in this question and is not retired.
  */
 function representativeSense(synset: LexSynset, usedLemmas: Set<string>): LexSense | null {
   let best: LexSense | null = null;
@@ -274,6 +276,7 @@ function representativeSense(synset: LexSynset, usedLemmas: Set<string>): LexSen
 
   for (const sense of synset.members) {
     if (usedLemmas.has(sense.lemma.toLowerCase())) continue;
+    if (!isUsableDistractorSense(sense, synset)) continue;
 
     // Plain single words first, then phrases, then proper nouns; within each,
     // by how common the sense is for that word

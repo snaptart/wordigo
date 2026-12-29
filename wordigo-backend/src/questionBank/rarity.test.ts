@@ -21,6 +21,7 @@ import { Lexicon, LexSense } from './lexicon';
 import { pickDistractors, createRng, LookalikeFinder } from './distractors';
 import { drawFromPool, drawCap, poolCap } from './draw';
 import { generateQuestionBank } from './generator';
+import { CURATION_RULES_VERSION } from './curation';
 
 // --- Commonness score and bands ---
 
@@ -352,7 +353,7 @@ test('generated questions carry the band worked out from commonness, on the ques
   for (const question of questions) {
     assert.ok(question.difficultyBand >= 1 && question.difficultyBand <= 5);
     assert.equal(options.get(question.senseId)!.difficulty_band, question.difficultyBand);
-    assert.equal(question.rulesVersion, 2);
+    assert.equal(question.rulesVersion, CURATION_RULES_VERSION);
   }
 
   // Nothing in this toy dictionary is attested except "offspring"

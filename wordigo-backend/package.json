@@ -23,6 +23,7 @@
     "check:extras": "ts-node --transpile-only scripts/checks/enthusiastRules.ts",
     "check:engagement": "ts-node --transpile-only scripts/checks/engagementRules.ts",
     "check:commerce": "ts-node --transpile-only scripts/checks/commerceRules.ts",
+    "check:retired": "ts-node --transpile-only scripts/checks/retiredRules.ts",
     "push:keys": "ts-node --transpile-only scripts/pushKeys.ts",
     "events:summary": "ts-node --transpile-only scripts/eventsSummary.ts",
     "test": "node --require ts-node/register/transpile-only --test \"src/**/*.test.ts\"",

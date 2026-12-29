@@ -13,6 +13,8 @@
  *   --seed 7                     seed for the random choices (default 1; same seed, same questions)
  *   --samples 5                  how many sample questions to print per group (default 4)
  *   --allow-word-changes         with --replace: go ahead even though the set of words asked would change
+ *   --allow-retirements          with --replace: go ahead when the only change to the words asked is that
+ *                                retired words (src/questionBank/retiredWords.ts) leave. No word is added.
  *   --compact                    after writing, give back the disk space the replaced rows held (see below)
  *
  * Replacing is safe while the game is live. Each type is swapped in one
@@ -28,6 +30,13 @@
  * run if the words asked would differ from the words asked now without that
  * flag: changing the bands or the wrong answers must not quietly change which
  * words are in the game.
+ *
+ * Retiring words is the one change to the word list a rebuild is meant to
+ * make without opening it up. With --allow-retirements the word list is still
+ * kept as it is (no word that narrowly missed is let in), and the rebuild goes
+ * ahead if, and only if, every word that would leave is on the retired list.
+ * The words leaving are printed, by group. A word lost for any other reason
+ * (say, no three fair wrong answers left for it) still stops the run.
  *
  * The other question types (word, not_meaning, antonym) are built from the
  * classic type's words and written one type at a time, each with its own
@@ -62,6 +71,8 @@ import { generateQuestionBank, BankQuestion, BankOption, QUESTION_TYPE_DEFINITIO
 import { createRng } from '../src/questionBank/distractors';
 import { drawFromPool } from '../src/questionBank/draw';
 import { Collection, ALL_COLLECTIONS, DEFAULT_COLLECTION, CURATION_RULES_VERSION } from '../src/questionBank/curation';
+import { RETIRED_GROUPS, retirement } from '../src/questionBank/retiredWords';
+import { Lexicon } from '../src/questionBank/lexicon';
 import {
   QUESTION_TYPES,
   QUESTION_TYPE_NOT_MEANING,
@@ -88,6 +99,7 @@ interface Args {
   write: boolean;
   replace: boolean;
   allowWordChanges: boolean;
+  allowRetirements: boolean;
   compact: boolean;
   collections: Collection[];
   types: QuestionType[];
@@ -98,7 +110,7 @@ interface Args {
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { write: false, replace: false, allowWordChanges: false, compact: false, collections: ALL_COLLECTIONS, types: [...QUESTION_TYPES], seed: 1, samples: 4 };
+  const args: Args = { write: false, replace: false, allowWordChanges: false, allowRetirements: false, compact: false, collections: ALL_COLLECTIONS, types: [...QUESTION_TYPES], seed: 1, samples: 4 };
 
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
@@ -112,6 +124,7 @@ function parseArgs(argv: string[]): Args {
       case '--write': args.write = true; break;
       case '--replace': args.replace = true; break;
       case '--allow-word-changes': args.allowWordChanges = true; break;
+      case '--allow-retirements': args.allowRetirements = true; break;
       case '--compact': args.compact = true; break;
       case '--collection': {
         const names = value().split(',');
@@ -262,16 +275,23 @@ async function readExisting(collections: Collection[]): Promise<ExistingQuestion
   }
 }
 
+/** How the words asked would change: how many arrive, and which leave. */
+interface WordListChange {
+  added: number;
+  removedSenseIds: number[];
+}
+
 /**
  * Compare the new questions with the ones in the bank now: are the same words
- * asked, and how do their bands move? Returns how many words differ.
+ * asked, and how do their bands move? Returns the words that differ.
  */
-function compareWithExisting(existing: ExistingQuestion[], questions: BankQuestion[]): number {
+function compareWithExisting(existing: ExistingQuestion[], questions: BankQuestion[]): WordListChange {
   const before = new Map(existing.map(row => [row.senseid, row]));
   const after = new Map(questions.map(question => [question.senseId, question]));
 
   const added = questions.filter(question => !before.has(question.senseId)).length;
-  const removed = existing.filter(row => !after.has(row.senseid)).length;
+  const removedSenseIds = existing.filter(row => !after.has(row.senseid)).map(row => row.senseid);
+  const removed = removedSenseIds.length;
   const kept = questions.length - added;
 
   console.log('\nCompared with the bank as it is now');
@@ -295,7 +315,51 @@ function compareWithExisting(existing: ExistingQuestion[], questions: BankQuesti
     console.log(`  ${`from ${from}`.padEnd(8)}${[1, 2, 3, 4, 5].map(to => (moves.get(`${from}>${to}`) ?? 0).toLocaleString().padStart(8)).join('')}`);
   }
 
-  return added + removed;
+  return { added, removedSenseIds };
+}
+
+/**
+ * Of the words that would leave the bank, which are leaving because they are
+ * retired, and which for some other reason? Prints the retired ones by group.
+ */
+function sortRemovedWords(lexicon: Lexicon, removedSenseIds: number[]): { retired: number; others: string[] } {
+  if (removedSenseIds.length === 0) return { retired: 0, others: [] };
+
+  const wanted = new Set(removedSenseIds);
+  const byGroup = new Map<string, string[]>();
+  const others: string[] = [];
+
+  for (const sense of lexicon.allSenses()) {
+    if (!wanted.has(sense.senseId)) continue;
+    wanted.delete(sense.senseId);
+
+    const synset = lexicon.synsets.get(sense.synsetId)!;
+    const word = sense.cased || sense.lemma;
+    const entry = retirement({ lemma: sense.lemma, cased: sense.cased, pos: synset.pos, definition: synset.definition });
+    if (!entry) {
+      others.push(`${word} (${synset.pos}): ${synset.definition}`);
+      continue;
+    }
+    const label = `${word} (${synset.pos})`;
+    const list = byGroup.get(entry.group);
+    if (list) list.push(label);
+    else byGroup.set(entry.group, [label]);
+  }
+  // A sense the dictionary no longer has at all
+  for (const senseId of wanted) others.push(`sense ${senseId} (not in the dictionary)`);
+
+  const retired = removedSenseIds.length - others.length;
+  console.log(`\nWords that would leave the bank: ${removedSenseIds.length.toLocaleString()}`);
+  console.log(`  retired (src/questionBank/retiredWords.ts): ${retired.toLocaleString()}`);
+  for (const group of RETIRED_GROUPS) {
+    const words = (byGroup.get(group) ?? []).sort();
+    if (words.length > 0) console.log(`    ${group} (${words.length}): ${words.join(', ')}`);
+  }
+  console.log(`  for any other reason: ${others.length.toLocaleString()}`);
+  for (const line of others.slice(0, 50)) console.log(`    ${line}`);
+  if (others.length > 50) console.log(`    ...and ${others.length - 50} more`);
+
+  return { retired, others };
 }
 
 async function databaseBytes(): Promise<number> {
@@ -530,13 +594,16 @@ async function main() {
   }
 
   // A partial build (some bands, or a limit) is not comparable with the bank
-  let wordsThatDiffer = 0;
+  let change: WordListChange = { added: 0, removedSenseIds: [] };
+  let removed = { retired: 0, others: [] as string[] };
   if (existing && existing.length > 0 && isFullBuild) {
-    wordsThatDiffer = compareWithExisting(
+    change = compareWithExisting(
       existing,
       questions.filter(question => question.questionType === QUESTION_TYPE_DEFINITION)
     );
+    removed = sortRemovedWords(lexicon, change.removedSenseIds);
   }
+  const wordsThatDiffer = change.added + change.removedSenseIds.length;
 
   printSamples(questions, options, args.samples, args.seed);
   printTypedSamples(questions, options, args.samples, args.seed);
@@ -547,10 +614,20 @@ async function main() {
   }
 
   if (args.replace && wordsThatDiffer > 0 && !args.allowWordChanges) {
-    throw new Error(
-      `Not written: ${wordsThatDiffer.toLocaleString()} words would be added to or removed from the game (see the comparison above). `
-      + 'If that is intended, re-run with --allow-word-changes.'
-    );
+    // Retired words leaving, and nothing else changing, is what --allow-retirements is for
+    const onlyRetirements = change.added === 0 && removed.others.length === 0;
+    if (!(args.allowRetirements && onlyRetirements)) {
+      throw new Error(
+        `Not written: ${wordsThatDiffer.toLocaleString()} words would be added to or removed from the game (see the comparison above). `
+        + (onlyRetirements
+          ? `All ${removed.retired.toLocaleString()} are retired words leaving. If that is intended, re-run with --allow-retirements.`
+          : args.allowRetirements
+            ? `--allow-retirements only covers retired words leaving: ${change.added.toLocaleString()} would be added and `
+              + `${removed.others.length.toLocaleString()} would leave for another reason. Nothing was written.`
+            : 'If that is intended, re-run with --allow-word-changes.')
+      );
+    }
+    console.log(`\n--allow-retirements: ${removed.retired.toLocaleString()} retired words leave the bank; no other word is added or lost.`);
   }
 
   await writeBank(questions, options, args.collections, args.types, args.replace, args.compact);

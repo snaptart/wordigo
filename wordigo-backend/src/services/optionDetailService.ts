@@ -15,6 +15,7 @@ import prisma from '../utils/prisma';
 import { getBankOptionDetails } from './questionBankService';
 import { fetchPronunciationData, getSimpleCategoryDisplayName } from './wordService';
 import { posName, displayWordOfSense } from '../utils/words';
+import { retiredWordIn } from '../questionBank/retiredWords';
 
 export interface OptionDetail {
   word: string;
@@ -91,7 +92,7 @@ export async function loadOptionDetails(
       ...detail,
       strategy: 'correct',
       examples: pickExamples(detail.word, extras.examples),
-      synonyms: extras.synonyms.slice(0, MAX_SYNONYMS),
+      synonyms: shownSynonyms(extras.synonyms),
     };
   });
 }
@@ -109,6 +110,15 @@ export function pickExamples(word: string, examples: string[], max: number = MAX
     ...examples.filter(usesWord),
     ...examples.filter(example => !usesWord(example)),
   ].slice(0, max);
+}
+
+/**
+ * The synonyms to list in the reveal. The dictionary's list for a meaning can
+ * hold a retired word (questionBank/retiredWords.ts): "midget" beside
+ * "dwarf", "crippled" beside "lame". Those are left out.
+ */
+export function shownSynonyms(synonyms: string[], max: number = MAX_SYNONYMS): string[] {
+  return synonyms.filter(word => !retiredWordIn(word, word)).slice(0, max);
 }
 
 /**

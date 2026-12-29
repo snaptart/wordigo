@@ -22,7 +22,9 @@
  *                of a word's meanings is not exhaustive enough to rule those out
  *
  * A question of any of these types is only built for a word that already has
- * a classic question, so the new types never add a word to the game.
+ * a classic question, so the new types never add a word to the game. A
+ * retired word (retiredWords.ts) has no classic question, so it has none of
+ * these either; nor is one ever an option, an opposite or a "real meaning".
  *
  * Fill-the-blank was tried next and not built: WordNet's example sentences
  * are too short and general ("an ____ person", "____ behavior") for close
@@ -34,7 +36,7 @@
 
 import { Lexicon, LexSense, LexSynset } from './lexicon';
 import { DistractorPick, LookalikeFinder, Rng, pickDistractors } from './distractors';
-import { isUsableDistractorDefinition, normalizePos, definitionGivesAwayWord } from './curation';
+import { isUsableDistractorDefinition, isUsableDistractorSense, normalizePos, definitionGivesAwayWord } from './curation';
 import { DISTRACTORS_PER_QUESTION, POOL_SIZE } from './draw';
 
 export const QUESTION_TYPE_DEFINITION = 'definition';
@@ -198,8 +200,10 @@ export function buildAntonymQuestion(
   const answers: LexSense[] = [];
   for (const link of allLinks) {
     if (link.fromSynset !== target.synsetId) continue;
-    const opposite = lexicon.synsets.get(link.toSynset)?.members.find(member => member.wordId === link.toWord);
-    if (!opposite || opposite.cased) continue;
+    const oppositeSynset = lexicon.synsets.get(link.toSynset);
+    const opposite = oppositeSynset?.members.find(member => member.wordId === link.toWord);
+    if (!oppositeSynset || !opposite || opposite.cased) continue;
+    if (!isUsableDistractorSense(opposite, oppositeSynset)) continue;
     if (sameWordFamily(target.lemma, opposite.lemma)) continue;
     if (!answers.some(answer => answer.wordId === opposite.wordId)) answers.push(opposite);
   }
@@ -226,6 +230,7 @@ export function buildAntonymQuestion(
     // A word with an opposite sense of its own to the target is out too
     if (lexicon.linkedWords(sense.wordId, ['antonym']).some(link => link.toWord === target.wordId)) return false;
     if (!isPlainOptionWord(sense, senseSynset)) return false;
+    if (!isUsableDistractorSense(sense, senseSynset)) return false;
     // "happiness" for "happy": plainly the same word, not a choice
     return !sameWordFamily(sense.lemma, target.lemma);
   };
@@ -294,6 +299,8 @@ export function buildNotMeaningQuestion(
     const meaning = lexicon.synsets.get(synsetId);
     const sense = meaning?.members.find(member => member.wordId === target.wordId);
     if (!meaning || !sense || !isUsableDistractorDefinition(meaning.definition)) continue;
+    // One of the word's meanings may be retired while the word is not ("savage")
+    if (!isUsableDistractorSense(sense, meaning)) continue;
     // A definition that names the word ("prepare as if a spatchcock") announces itself as a real meaning
     if (definitionGivesAwayWord(target.lemma, meaning.definition)) continue;
 
