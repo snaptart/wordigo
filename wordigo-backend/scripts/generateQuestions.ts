@@ -15,25 +15,38 @@
  *   --allow-word-changes         with --replace: go ahead even though the set of words asked would change
  *   --compact                    after writing, give back the disk space the replaced rows held (see below)
  *
- * Replacing is safe while the game is live. The new questions are written
- * alongside the old ones, switched off; one statement then switches the new
- * set on and the old set off; only then are the old ones deleted. A game never
- * sees an empty or half-written bank.
+ * Replacing is safe while the game is live. Each type is swapped in one
+ * transaction: its old questions are removed and the new ones written
+ * together, so a game sees all of the old set or all of the new one, never an
+ * empty or half-written bank, and a run that fails part-way changes nothing.
  *
- * Replacing refuses to run if the words that would be asked differ from the
- * words asked now, unless --allow-word-changes is given: changing the bands or
- * the wrong answers must not quietly change which words are in the game.
+ * A rebuild keeps the word list as it is: it builds questions for exactly the
+ * words the bank has now. Words that qualify but are not in the bank (a few
+ * dozen narrowly missed finding three fair wrong answers when it was first
+ * built) are left out and counted in the report. Pass --allow-word-changes to
+ * let the word list follow the rules instead. Either way, replacing refuses to
+ * run if the words asked would differ from the words asked now without that
+ * flag: changing the bands or the wrong answers must not quietly change which
+ * words are in the game.
  *
  * The other question types (word, not_meaning, antonym) are built from the
  * classic type's words and written one type at a time, each with its own
  * switch-over. Nothing is written if the database is already at its size
  * limit (450 MB): a full database stops the game, an incomplete bank does not.
  *
- * Replacing leaves the old rows' space behind as dead space inside the two
- * tables (about 80 MB for a full rebuild), which still counts toward the
- * database's size. --compact reclaims it with VACUUM FULL. That locks each
- * table for a few seconds, during which a game start waits, so it is not done
- * unless asked for.
+ * Space is given back as the run goes: after every few batches of answer
+ * options, and after each type's old questions are removed, an ordinary VACUUM
+ * marks the replaced rows' space as free, and the rows written next reuse it.
+ * That keeps the database within a few tens of MB of its starting size
+ * throughout, and it does not lock the tables, so it is safe while the game
+ * is live.
+ *
+ * What is left afterwards is some free space inside the two tables (reused by
+ * the next rebuild). --compact also returns that to the
+ * database with VACUUM FULL. That writes a whole new copy of each table before
+ * dropping the old one (so the database is briefly larger by the size of the
+ * table) and locks the table for a few seconds, during which a game start
+ * waits. Do not use it on a database close to its size limit.
  *
  * The dictionary is read once into memory, so a full run takes well under a
  * minute and puts almost no load on the database. The tables themselves are
@@ -59,6 +72,14 @@ import {
 } from '../src/questionBank/questionTypes';
 
 const INSERT_BATCH_SIZE = 1000;
+
+/** Replaced answer options are vacuumed away after this many batches, so their space is reused by the next ones. */
+const VACUUM_EVERY_BATCHES = 10;
+
+/** Mark the space of replaced or deleted rows as free for reuse. Does not lock the table against the game. */
+async function reclaim(table: 'wordigo_questions' | 'wordigo_question_options') {
+  await prisma.$executeRawUnsafe(`VACUUM ${table}`);
+}
 
 /** Nothing more is written once the database is this big (the plan allows 512 MB). */
 const MAX_DATABASE_BYTES = 450 * 1024 * 1024;
@@ -357,7 +378,14 @@ async function writeBank(
       batch.map(option => JSON.stringify(option))
     );
     logProgress(offset, optionRows.length);
+
+    // Updated options leave their old versions behind: clear them out as we
+    // go, so the next batches reuse the space instead of growing the table
+    if ((offset / INSERT_BATCH_SIZE + 1) % VACUUM_EVERY_BATCHES === 0) {
+      await reclaim('wordigo_question_options');
+    }
   }
+  await reclaim('wordigo_question_options');
 
   // 2 to 4, one question type at a time: each type is switched over on its
   //    own, so the space the old rows held can be given back before the next
@@ -381,68 +409,63 @@ async function writeBank(
       optionRows.map(option => option.senseid)
     );
     console.log(`\n${orphans.toLocaleString()} answer options no longer used were removed`);
+    await reclaim('wordigo_question_options');
   }
 }
 
-/** Write one type's questions beside the old ones, switch over, and remove the old ones. */
+/** Replace one type's questions with the new set, in one transaction. */
 async function writeQuestionsOfType(type: QuestionType, questions: BankQuestion[], collections: Collection[]) {
   if (collections.length === 0) return;
 
   await assertRoomToWrite(`the ${type} questions`);
 
-  // Each generation is written under its own variant number, so the new set
-  // can sit beside the old one until it is switched on
+  // Each generation is written under its own variant number
   const newest = await prisma.wordigo_questions.aggregate({
     where: { question_type: type },
     _max: { variant: true },
   });
   const nextVariant = (newest._max.variant ?? -1) + 1;
 
-  // 2. The new questions, switched off for now
+  const rowsOf = (batch: BankQuestion[]) => batch.map(question => ({
+    question_type: question.questionType,
+    collection: question.collection,
+    senseid: question.senseId,
+    variant: nextVariant,
+    difficulty_band: question.difficultyBand,
+    pos: question.pos,
+    lexdomainid: question.lexdomainId,
+    word_length: question.wordLength,
+    distractor_sense_ids: question.distractorSenseIds,
+    distractor_strategies: question.distractorStrategies,
+    answer_sense_ids: question.answerSenseIds ?? [],
+    rules_version: question.rulesVersion,
+    is_active: true,
+  }));
+
   console.log(`\nWriting ${questions.length.toLocaleString()} ${type} questions (generation ${nextVariant})...`);
-  for (let offset = 0; offset < questions.length; offset += INSERT_BATCH_SIZE) {
-    await prisma.wordigo_questions.createMany({
-      data: questions.slice(offset, offset + INSERT_BATCH_SIZE).map(question => ({
-        question_type: question.questionType,
-        collection: question.collection,
-        senseid: question.senseId,
-        variant: nextVariant,
-        difficulty_band: question.difficultyBand,
-        pos: question.pos,
-        lexdomainid: question.lexdomainId,
-        word_length: question.wordLength,
-        distractor_sense_ids: question.distractorSenseIds,
-        distractor_strategies: question.distractorStrategies,
-        answer_sense_ids: question.answerSenseIds ?? [],
-        rules_version: question.rulesVersion,
-        is_active: false,
-      })),
+
+  // 2 to 4. The swap is one transaction: the old questions of this type go and
+  //    the new ones arrive together. Until it commits every game sees the old
+  //    set, afterwards the new one, never a mixture or a gap; and if anything
+  //    fails part-way the bank is left exactly as it was. Rows are written
+  //    once, already switched on, so nothing has to be rewritten afterwards.
+  const removed = await prisma.$transaction(async tx => {
+    const old = await tx.wordigo_questions.deleteMany({
+      where: { question_type: type, collection: { in: collections as string[] } },
     });
-    logProgress(offset, questions.length);
-  }
 
-  // 3. Switch over: one statement turns the new set on and the old set off,
-  //    so every game sees either all of the old bank or all of the new one
-  console.log(`Switching to the new ${type} questions...`);
-  const switched = await prisma.$executeRawUnsafe(
-    `UPDATE wordigo_questions
-        SET is_active = (variant = $1)
-      WHERE question_type = $2 AND collection = ANY($3::text[])`,
-    nextVariant,
-    type,
-    collections
-  );
-  console.log(`  ${switched.toLocaleString()} rows updated`);
+    for (let offset = 0; offset < questions.length; offset += INSERT_BATCH_SIZE) {
+      await tx.wordigo_questions.createMany({ data: rowsOf(questions.slice(offset, offset + INSERT_BATCH_SIZE)) });
+      logProgress(offset, questions.length);
+    }
 
-  // 4. The old questions are no longer served: remove them
-  const removed = await prisma.wordigo_questions.deleteMany({
-    where: {
-      question_type: type,
-      collection: { in: collections as string[] },
-      variant: { not: nextVariant },
-    },
-  });
-  console.log(`  ${removed.count.toLocaleString()} old questions removed`);
+    return old.count;
+  }, { maxWait: 30_000, timeout: 20 * 60_000 });
+
+  console.log(`  switched over; ${removed.toLocaleString()} old questions removed`);
+
+  // The removed rows' space is free for the next type's questions
+  await reclaim('wordigo_questions');
 }
 
 function logProgress(offset: number, total: number) {
@@ -465,8 +488,14 @@ async function main() {
   const lexicon = await loadLexicon(prisma);
   console.log(`  ${lexicon.synsets.size.toLocaleString()} meanings loaded in ${((Date.now() - started) / 1000).toFixed(1)}s`);
 
+  // The words the bank has now. A full rebuild keeps to them unless told otherwise.
+  const existing = await readExisting(args.collections);
+  const isFullBuild = !args.bands && !args.limitPerBand && args.types.includes(QUESTION_TYPE_DEFINITION);
+  const keepWordList = !!existing && existing.length > 0 && !args.allowWordChanges && !args.bands && !args.limitPerBand;
+
   started = Date.now();
   const { questions, options, report } = generateQuestionBank(lexicon, {
+    keepSenseIds: keepWordList ? new Set(existing!.map(row => row.senseid)) : undefined,
     collections: args.collections,
     types: args.types,
     bands: args.bands,
@@ -481,6 +510,12 @@ async function main() {
   printCounts(`Ordinary words removed by curation rule (of ${report.sensesConsidered.toLocaleString()} senses)`, report.rejectedByReason);
   printCounts('Named entities removed by curation rule', report.properNounsRejectedByReason);
   console.log(`\nDropped for lack of three fair wrong answers: ${report.droppedForLackOfDistractors.toLocaleString()}`);
+  if (keepWordList) {
+    console.log(
+      `Qualifying words not in the bank now, left out to keep the word list as it is: ${report.leftOutToKeepWordList.toLocaleString()}`
+      + ' (--allow-word-changes lets them in)'
+    );
+  }
   console.log(`Average wrong answers stored per question: ${report.averagePoolSize.toFixed(1)}`);
   printCounts('How many different sets of three a question can show', report.questionsByVariety);
   printCounts('Stored wrong answers by the rule that found them', report.distractorsByStrategy);
@@ -495,8 +530,6 @@ async function main() {
   }
 
   // A partial build (some bands, or a limit) is not comparable with the bank
-  const isFullBuild = !args.bands && !args.limitPerBand && args.types.includes(QUESTION_TYPE_DEFINITION);
-  const existing = await readExisting(args.collections);
   let wordsThatDiffer = 0;
   if (existing && existing.length > 0 && isFullBuild) {
     wordsThatDiffer = compareWithExisting(

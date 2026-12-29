@@ -98,6 +98,8 @@ export interface GenerationReport {
   properNounsRejectedByReason: Record<string, number>;
   /** Eligible words dropped because three fair wrong answers could not be found */
   droppedForLackOfDistractors: number;
+  /** Words that qualify but were left out because the word list is being kept as it is (see keepSenseIds) */
+  leftOutToKeepWordList: number;
   /** Keyed "collection, band N"; the classic type only */
   questionsByCollectionAndBand: Record<string, number>;
   /** Every type, keyed "type, band N" */
@@ -123,6 +125,18 @@ export interface GenerationOptions {
   seed?: number;
   /** Wrong answers to store per question (default POOL_SIZE) */
   poolSize?: number;
+  /**
+   * Keep the word list as it is: build questions only for these senses (the
+   * ones the bank has now).
+   *
+   * Whether a borderline word finds three fair wrong answers depends on the
+   * luck of the random probes, so a rebuild could otherwise let in a few
+   * words that narrowly missed last time, or lose a few that narrowly made
+   * it. With this set, the first are left out and the second are tried again
+   * until they succeed, so a rebuild changes bands and wrong answers and
+   * never which words are asked.
+   */
+  keepSenseIds?: Set<number>;
 }
 
 export interface GenerationResult {
@@ -258,6 +272,7 @@ export function generateQuestionBank(lexicon: Lexicon, options: GenerationOption
     rejectedByReason: {},
     properNounsRejectedByReason: {},
     droppedForLackOfDistractors: 0,
+    leftOutToKeepWordList: 0,
     questionsByCollectionAndBand: {},
     questionsByTypeAndBand: {},
     questionsByCollection: {},
@@ -265,6 +280,11 @@ export function generateQuestionBank(lexicon: Lexicon, options: GenerationOption
     questionsByVariety: {},
     averagePoolSize: 0,
   };
+
+  const keep = options.keepSenseIds;
+  const seed = options.seed ?? 1;
+  // A word being kept that was unlucky with its wrong answers gets fresh draws
+  const RETRIES_FOR_KEPT_WORDS = 8;
 
   const hasRoom = (collection: Collection, band: number): boolean => {
     if (bands && !bands.has(band)) return false;
@@ -345,11 +365,19 @@ export function generateQuestionBank(lexicon: Lexicon, options: GenerationOption
         continue;
       }
 
+      if (keep && !keep.has(sense.senseId)) {
+        report.leftOutToKeepWordList++;
+        continue;
+      }
+
       // The band sets how close the wrong answers are, and what the word is worth
       const band = rarity.ofWord(sense);
       if (!hasRoom(DEFAULT_COLLECTION, band)) continue;
 
-      const pool = pickDistractors(lexicon, sense, band, rng, poolSize, lookalikes);
+      let pool = pickDistractors(lexicon, sense, band, rng, poolSize, lookalikes);
+      for (let attempt = 1; keep && pool.length < DISTRACTORS_PER_QUESTION && attempt <= RETRIES_FOR_KEPT_WORDS; attempt++) {
+        pool = pickDistractors(lexicon, sense, band, createRng(seed + sense.senseId * 31 + attempt), poolSize, lookalikes);
+      }
       if (pool.length < DISTRACTORS_PER_QUESTION) {
         report.droppedForLackOfDistractors++;
         continue;
@@ -381,10 +409,18 @@ export function generateQuestionBank(lexicon: Lexicon, options: GenerationOption
     for (const entry of properIndex.entries) {
       if (!collections.has(entry.collection)) continue;
 
+      if (keep && !keep.has(entry.sense.senseId)) {
+        report.leftOutToKeepWordList++;
+        continue;
+      }
+
       const band = rarity.ofName(entry.synset, entry.mentions);
       if (!hasRoom(entry.collection, band)) continue;
 
-      const pool = pickProperDistractors(lexicon, properIndex, entry, band, rng, poolSize);
+      let pool = pickProperDistractors(lexicon, properIndex, entry, band, rng, poolSize);
+      for (let attempt = 1; keep && pool.length < DISTRACTORS_PER_QUESTION && attempt <= RETRIES_FOR_KEPT_WORDS; attempt++) {
+        pool = pickProperDistractors(lexicon, properIndex, entry, band, createRng(seed + entry.sense.senseId * 31 + attempt), poolSize);
+      }
       if (pool.length < DISTRACTORS_PER_QUESTION) {
         report.droppedForLackOfDistractors++;
         continue;
