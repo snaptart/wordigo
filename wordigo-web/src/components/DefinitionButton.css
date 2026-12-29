@@ -76,6 +76,11 @@
   opacity: 0.6;
 }
 
+/* Picked, and waiting for the server to say whether it was right */
+.definition-button.selected {
+  background-color: rgba(0, 0, 0, 0.06);
+}
+
 .definition-button.winnowed {
   animation: var(--winnow-direction, slideOffLeft) 0.5s ease-out forwards;
   pointer-events: none;

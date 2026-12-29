@@ -4,6 +4,8 @@ import type {
   DifficultyPreset,
   StartGameResponse,
   SubmitWordResponse,
+  WinnowResponse,
+  DivulgeResponse,
   CompleteGameResponse,
   CompleteReason,
   FetchNextBatchResponse,
@@ -107,25 +109,73 @@ export const getDifficultyPresets = async (): Promise<DifficultyPreset[]> => {
   return response.data.data;
 };
 
-/** Start a game. The server attributes it to the logged-in user, if any. */
-export const startGame = async (difficulty: string, timerEnabled: boolean = true): Promise<StartGameResponse> => {
+/**
+ * Start a game. The server attributes it to the logged-in user, if any.
+ * `collections` are the optional question sets to mix in ('people', 'places').
+ */
+export const startGame = async (
+  difficulty: string,
+  timerEnabled: boolean = true,
+  collections: string[] = []
+): Promise<StartGameResponse> => {
   const response = await api.post('/game/start', {
     difficulty,
     sessionId: getSessionId(),
     timerEnabled,
+    collections,
   });
   return response.data.data;
 };
 
-/** Send the player's choice for a word. The server decides whether it is correct. */
+const ANSWER_RETRY_DELAY_MS = 600;
+
+/** A request that never got an answer, or that the server itself failed on. */
+const isTransientFailure = (error: unknown): boolean =>
+  axios.isAxiosError(error) && (!error.response || error.response.status >= 500);
+
+/**
+ * Send the player's choice for a word, by its position among the definitions.
+ * The server decides whether it is correct and says which one was.
+ *
+ * Tried twice if the connection fails. That is safe: the server keeps the
+ * first answer it receives for a word and replies to a repeat with that
+ * answer's result.
+ */
 export const submitWordAnswer = async (data: {
   gameId: number;
   historyId: number;
-  selectedSenseId: number;
-  hintsUsed?: number;
-  divulged?: boolean;
+  selectedIndex: number;
 }): Promise<SubmitWordResponse> => {
-  const response = await api.post('/game/submit-word', data);
+  try {
+    const response = await api.post('/game/submit-word', data);
+    return response.data.data;
+  } catch (error) {
+    if (!isTransientFailure(error)) throw error;
+
+    await new Promise((resolve) => setTimeout(resolve, ANSWER_RETRY_DELAY_MS));
+    const response = await api.post('/game/submit-word', data);
+    return response.data.data;
+  }
+};
+
+/** Spend a hint: the server rules out one wrong definition of the word. */
+export const winnowWord = async (data: {
+  gameId: number;
+  historyId: number;
+}): Promise<WinnowResponse> => {
+  const response = await api.post('/game/winnow', data);
+  return response.data.data;
+};
+
+/**
+ * Get the dictionary entry behind each definition. Asking before the word is
+ * answered gives the answer away, so the server scores that word as zero.
+ */
+export const divulgeWord = async (data: {
+  gameId: number;
+  historyId: number;
+}): Promise<DivulgeResponse> => {
+  const response = await api.post('/game/divulge', data);
   return response.data.data;
 };
 
@@ -169,6 +219,7 @@ export const completeGameOnExit = (gameId: number): void => {
 export const fetchNextBatch = async (data: {
   gameId: number;
   batchSize?: number;
+  collections?: string[];
 }): Promise<FetchNextBatchResponse> => {
   const response = await api.post('/game/fetch-next-batch', data);
   return response.data.data;

@@ -1049,4 +1049,4 @@ async function fetchPronunciationData(word: string): Promise<PronunciationData |
   return buildPronunciationData(word, pronunciationRecords[0]?.ipa, cmudictRecord?.syllable_count);
 }
 
-export { GameWord, WordData, fetchPronunciationData };
+export { GameWord, WordData, fetchPronunciationData, getPosName };
