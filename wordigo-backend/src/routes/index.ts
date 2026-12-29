@@ -3,12 +3,12 @@
  */
 
 import { Router } from 'express';
-import * as wordController from '../controllers/wordController';
 import * as gameController from '../controllers/gameController';
 import * as userPreferencesController from '../controllers/userPreferencesController';
 import * as categoryController from '../controllers/categoryController';
 import * as authController from '../controllers/authController';
 import * as wordLookupController from '../controllers/wordLookupController';
+import * as passwordResetController from '../controllers/passwordResetController';
 import { requireAuth, optionalAuth } from '../middleware/auth';
 
 const router = Router();
@@ -18,6 +18,11 @@ router.post('/auth/register', authController.register);
 router.post('/auth/login', authController.login);
 router.post('/auth/refresh', authController.refresh);
 router.post('/auth/logout', authController.logout);
+router.post('/auth/forgot-password', passwordResetController.forgotPassword);
+router.post('/auth/reset-password', passwordResetController.resetPasswordWithToken);
+
+// Which optional features (ones that need an outside key) are switched on
+router.get('/config', passwordResetController.getConfig);
 
 // Authentication routes (protected)
 router.get('/auth/me', requireAuth, authController.getCurrentUser);
@@ -25,7 +30,6 @@ router.put('/auth/update-profile', requireAuth, authController.updateProfile);
 router.put('/auth/change-password', requireAuth, authController.changePassword);
 
 // Word routes
-router.get('/landing-word', wordController.getLandingWord);
 router.get('/word-lookup/:word', optionalAuth, wordLookupController.getWordLookup);
 
 // History and stats: always the logged-in user's own
@@ -37,6 +41,7 @@ router.get('/stats/summary', requireAuth, gameController.getStats);
 // account (or, for guests, the browser session) that started it.
 router.get('/game/presets', gameController.getPresets);
 router.post('/game/start', optionalAuth, gameController.start);
+router.get('/game/current', optionalAuth, gameController.current);
 router.post('/game/submit-word', optionalAuth, gameController.submitWord);
 router.post('/game/winnow', optionalAuth, gameController.winnow);
 router.post('/game/divulge', optionalAuth, gameController.divulge);

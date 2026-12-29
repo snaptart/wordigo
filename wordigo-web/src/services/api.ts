@@ -1,8 +1,8 @@
 import axios from 'axios';
 import type { InternalAxiosRequestConfig } from 'axios';
 import type {
-  DifficultyPreset,
   StartGameResponse,
+  ResumableGame,
   SubmitWordResponse,
   WinnowResponse,
   DivulgeResponse,
@@ -104,9 +104,37 @@ api.interceptors.response.use(undefined, async (error) => {
 
 // Game API
 
-export const getDifficultyPresets = async (): Promise<DifficultyPreset[]> => {
-  const response = await api.get('/game/presets');
-  return response.data.data;
+/** Optional features that need an outside key. Off unless the server says they are set up. */
+export interface Features {
+  passwordReset: boolean;
+}
+
+export const NO_FEATURES: Features = { passwordReset: false };
+
+let featuresRequest: Promise<Features> | null = null;
+
+/** Which optional features this deployment has switched on. Asked once per visit. */
+export const getFeatures = (): Promise<Features> => {
+  if (!featuresRequest) {
+    featuresRequest = api
+      .get('/config')
+      .then(response => ({ ...NO_FEATURES, ...(response.data?.data?.features ?? {}) }))
+      .catch(() => {
+        // Could not ask: leave everything off, and ask again next time
+        featuresRequest = null;
+        return NO_FEATURES;
+      });
+  }
+  return featuresRequest;
+};
+
+/**
+ * The caller's open run in a mode, ready to carry on, or null if there is
+ * none. This is what lets a refresh or the back button leave a run intact.
+ */
+export const getCurrentGame = async (mode: string): Promise<ResumableGame | null> => {
+  const response = await api.get('/game/current', { params: { mode } });
+  return response.data.data.game ?? null;
 };
 
 /** What a guest's device adds to a new game: their own settings. Ignored by the server for accounts. */
@@ -118,14 +146,14 @@ export interface DeviceGameOptions {
 
 /** Start a game. The server attributes it to the logged-in user, if any. */
 export const startGame = async (
+  mode: string,
   difficulty: string,
-  timerEnabled: boolean = true,
   device: DeviceGameOptions = {}
 ): Promise<StartGameResponse> => {
   const response = await api.post('/game/start', {
+    mode,
     difficulty,
     sessionId: getSessionId(),
-    timerEnabled,
     ...device,
   });
   return response.data.data;
@@ -192,34 +220,6 @@ export const completeGame = async (data: {
   return response.data.data;
 };
 
-/**
- * Bank a game's score as the page is going away (tab closed, browser back).
- * Uses a keepalive request so the browser still sends it during unload; there
- * is nobody left to read the reply, so failures are ignored.
- */
-export const completeGameOnExit = (gameId: number): void => {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'X-Session-Id': getSessionId(),
-  };
-  const token = localStorage.getItem(ACCESS_TOKEN_KEY);
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-
-  try {
-    void fetch(`${API_URL}/game/complete`, {
-      method: 'POST',
-      headers,
-      credentials: 'include',
-      keepalive: true,
-      body: JSON.stringify({ gameId, timeRemaining: 0, reason: 'quit' }),
-    }).catch(() => undefined);
-  } catch {
-    // Nothing useful to do while the page is unloading
-  }
-};
-
 export const fetchNextBatch = async (data: {
   gameId: number;
   batchSize?: number;
@@ -259,6 +259,21 @@ export const logIn = async (credentials: { email: string; password: string; reme
 export const signUp = async (account: { email: string; username: string; password: string; name?: string }): Promise<AuthResult> => {
   const response = await api.post('/auth/register', account);
   return response.data.data;
+};
+
+/**
+ * Ask for a password-reset link to be emailed. The server gives the same
+ * answer whether or not the address has an account.
+ */
+export const requestPasswordReset = async (email: string): Promise<string> => {
+  const response = await api.post('/auth/forgot-password', { email });
+  return response.data.data.message;
+};
+
+/** Set a new password with the token from an emailed reset link. */
+export const resetPassword = async (token: string, newPassword: string): Promise<string> => {
+  const response = await api.post('/auth/reset-password', { token, newPassword });
+  return response.data.data.message;
 };
 
 /**

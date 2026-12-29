@@ -423,6 +423,8 @@ model wordigo_games {
   window_correct  Int       @default(0) @db.SmallInt
   // Added by migrations/add_guest_selection.sql
   selection       Json?
+  // Added by migrations/add_game_mode.sql
+  mode            String    @default("endless") @db.VarChar(20)
   users           users?    @relation(fields: [userID], references: [id])
 
   @@index([createdAt], map: "wordigo_games_created_at_idx")

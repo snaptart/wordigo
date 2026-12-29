@@ -17,6 +17,7 @@
     "check:guest": "ts-node --transpile-only scripts/checks/guestRules.ts",
     "check:hints": "ts-node --transpile-only scripts/checks/hintRules.ts",
     "check:categories": "ts-node --transpile-only scripts/checks/categoryRules.ts",
+    "check:reset": "ts-node --transpile-only scripts/checks/resetRules.ts",
     "test": "node --require ts-node/register/transpile-only --test \"src/**/*.test.ts\"",
     "migrate:mysql": "ts-node scripts/migrateFromMySQL.ts",
     "compute:difficulty": "ts-node scripts/computeDifficulty.ts",

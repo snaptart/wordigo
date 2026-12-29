@@ -165,6 +165,12 @@
   font-weight: var(--font-weight-bold);
 }
 
+/* Under "Play Again": the quieter way out */
+.results-done {
+  display: block;
+  margin: var(--spacing-3) auto 0;
+}
+
 .play-again-button {
   width: 100%;
   padding: var(--spacing-5);

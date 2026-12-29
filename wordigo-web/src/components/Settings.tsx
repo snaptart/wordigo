@@ -10,20 +10,7 @@ import {
   type WordLength,
 } from '../services/settings';
 import { giveFeedback } from '../services/feedback';
-
-interface User {
-  id: number;
-  email: string;
-  username: string;
-  name?: string;
-}
-
-interface SettingsProps {
-  /** The logged-in player, or null for a guest (whose settings stay on this device) */
-  user: User | null;
-  onBack: () => void;
-  onMenuClick: () => void;
-}
+import { useAuth } from '../hooks/useAuth';
 
 const DIFFICULTY_OPTIONS: Array<{ value: Difficulty; label: string; definition: string }> = [
   { value: 'adaptive', label: 'adaptive', definition: 'follows how you are doing: harder after a good run, easier after a bad one' },
@@ -43,7 +30,9 @@ const WORD_LENGTH_OPTIONS: Array<{ value: WordLength; label: string; definition:
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
-const Settings: React.FC<SettingsProps> = ({ user, onBack, onMenuClick }) => {
+/** Settings for whoever is playing: saved to the account, or on this device for a guest. */
+const Settings: React.FC = () => {
+  const { user } = useAuth();
   const userId = user?.id;
 
   const [settings, setSettings] = useState<PlayerSettings>(DEFAULT_SETTINGS);
@@ -119,7 +108,7 @@ const Settings: React.FC<SettingsProps> = ({ user, onBack, onMenuClick }) => {
 
   return (
     <div className="page">
-      <PageHeader title="set·tings" onBack={onBack} onMenuClick={onMenuClick} />
+      <PageHeader title="set·tings" />
 
       <main className="page-main">
         {isLoading ? (

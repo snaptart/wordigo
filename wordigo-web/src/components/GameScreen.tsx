@@ -1,24 +1,19 @@
 import { useEffect, useState, useRef } from 'react';
-import { useGameEngine, type GameMode } from '../hooks/useGameEngine';
-import { useTimer as useGameTimer } from '../hooks/useTimer';
-import { completeGameOnExit, getCurrentUser } from '../services/api';
+import { useGame, type GameMode } from '../hooks/useGame';
+import { useAuth } from '../hooks/useAuth';
+import { getCurrentUser } from '../services/api';
 import type { CompleteGameResponse } from '../types/index';
 import WordDisplay from './WordDisplay';
 import DefinitionButton from './DefinitionButton';
-import Timer from './Timer';
 import StrikeCounter from './StrikeCounter';
 import GameHints from './GameHints';
-import type { User } from '../hooks/useAuth';
 
 interface GameScreenProps {
   mode: GameMode;
-  userId?: number;
-  user: User | null;
-  isGuest: boolean;
-  difficulty?: string;
-  useTimer?: boolean;
-  onGameComplete: (results: CompleteGameResponse) => void;
-  onExit: () => void;
+  /** The run is over (or was ended) and these are its results */
+  onFinished: (results: CompleteGameResponse) => void;
+  /** Leave without results: nothing was played, or the game could not start */
+  onLeave: () => void;
 }
 
 const MAX_STRIKES = 3;
@@ -32,25 +27,17 @@ const showDebug = (() => {
   }
 })();
 
-function GameScreen({
-  mode,
-  userId,
-  user,
-  isGuest,
-  difficulty,
-  useTimer = true,
-  onGameComplete,
-  onExit,
-}: GameScreenProps) {
+function GameScreen({ mode, onFinished, onLeave }: GameScreenProps) {
+  const { user, isGuest } = useAuth();
+  const userId = user?.id;
+
   const {
-    engine,
     currentWord,
+    wordNumber,
     selectedDefinition,
     correctIndex,
     showResult,
     strikes,
-    currentWordIndex,
-    totalWords,
     isLoading,
     error,
     answerError,
@@ -61,160 +48,85 @@ function GameScreen({
     winnowedIndices,
     optionDetails,
     divulgedEarly,
-    handleSelectDefinition,
-    handleNextWord,
-    handleWinnowClick,
-    handleDivulgeClick,
-    startGame,
-  } = useGameEngine();
+    isRunOver,
+    begin,
+    selectDefinition,
+    nextWord,
+    winnow,
+    divulge,
+    endRun,
+  } = useGame();
 
-  const [timerEnabled, setTimerEnabled] = useState(useTimer);
-  const [initialTimeLimit, setInitialTimeLimit] = useState(180);
   const [allTimeScore, setAllTimeScore] = useState<number>(0);
   const [isExiting, setIsExiting] = useState(false);
   const [confirmingEnd, setConfirmingEnd] = useState(false);
-  const hasStartedGame = useRef(false);
-  const engineRef = useRef(engine);
+  const hasBegun = useRef(false);
 
-  const handleTimeout = async () => {
-    if (engine) {
-      timer.stop();
-      const results = await engine.handleTimeout(timer.timeRemaining);
-      onGameComplete(results);
-    }
-  };
-
-  const timer = useGameTimer(initialTimeLimit, timerEnabled, handleTimeout);
-
-  // Safety net: if the player leaves mid-run without using the end-run button
-  // (browser back, closing the tab, navigating away), bank the score anyway.
-  // The server ignores this if the game has already been closed.
+  // Start a run, or carry on the one left open, when the screen appears
   useEffect(() => {
-    engineRef.current = engine;
-  }, [engine]);
+    if (hasBegun.current) return;
+    hasBegun.current = true;
+    void begin(mode, userId);
+  }, [begin, mode, userId]);
 
+  // The all-time score, for logged-in players
   useEffect(() => {
-    const bankUnfinishedGame = () => {
-      const current = engineRef.current;
-      if (current && !current.state.isComplete) {
-        completeGameOnExit(current.id);
-      }
-    };
+    if (!userId) return;
 
-    window.addEventListener('pagehide', bankUnfinishedGame);
+    let cancelled = false;
+    getCurrentUser()
+      .then(current => {
+        if (!cancelled) setAllTimeScore(current.total_points_all_time || 0);
+      })
+      .catch(err => console.error('Failed to fetch all-time score:', err));
+
     return () => {
-      window.removeEventListener('pagehide', bankUnfinishedGame);
-      bankUnfinishedGame();
+      cancelled = true;
     };
-  }, []);
+  }, [userId]);
 
-  // Fetch all-time score for logged-in users
-  useEffect(() => {
-    const fetchAllTimeScore = async () => {
-      if (!isGuest && user) {
-        try {
-          // Fetch user data from backend to get total_points_all_time
-          const currentUser = await getCurrentUser();
-          setAllTimeScore(currentUser.total_points_all_time || 0);
-        } catch (error) {
-          console.error('Failed to fetch all-time score:', error);
-          setAllTimeScore(0);
-        }
-      }
-    };
-
-    fetchAllTimeScore();
-  }, [isGuest, user]);
-
-  // Start the game when component mounts
-  useEffect(() => {
-    if (hasStartedGame.current) return;
-    hasStartedGame.current = true;
-
-    startGame(mode, userId, difficulty, useTimer).then(() => {
-      if (mode === 'endless') {
-        setInitialTimeLimit(180);
-        timer.reset(180);
-        setTimerEnabled(true);
-        // TODO: Change this back to true when timer is ready for production
-        // timer.start();
-      }
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, userId, difficulty, useTimer]);
-
-  // Handle answer selection: `index` is the position of the chosen definition
+  // Pick a definition: `index` is its position
   const handleAnswer = async (index: number) => {
-    if (selectedDefinition !== null || !currentWord || !engine) return;
+    if (selectedDefinition !== null || !currentWord) return;
 
-    // The server says whether it was right. Null means it could not be
-    // reached; the word stays open and a message is shown.
-    const result = await handleSelectDefinition(index, timer.timeRemaining);
-    if (!result) return;
-
-    // If that was the last strike the run is over, but the screen stays where
-    // it is: the right answer and its entry are there to be read first, and
-    // the player moves on to the results when they are ready.
-    if (engine.state.isComplete) {
-      timer.stop();
+    // The server says whether it was right. If that was the last strike the
+    // run is over, but the screen stays where it is: the right answer and its
+    // entry are there to be read first.
+    const result = await selectDefinition(index);
+    if (result?.runOver) {
       setConfirmingEnd(false);
     }
   };
 
-  // The run has ended (third strike) and its results are waiting
-  const isRunOver = strikes >= MAX_STRIKES || (engine?.state.isComplete ?? false);
-
-  // Move on: to the next word, or to the results if the run is over
-  const handleNext = async () => {
-    if (!engine) return;
-
-    if (isRunOver) {
-      timer.stop();
-      const results = engine.state.gameResults ?? await engine.quit();
-      onGameComplete(results);
-      return;
-    }
-
-    // The hook clears the word's own state: selection, hints, revealed entries
-    handleNextWord();
-  };
-
   // End the run. A run with at least one answer is banked and shown on the
   // results screen; an untouched one just goes back to the start screen.
-  const endRun = async () => {
+  const finishRun = async () => {
     if (isExiting) return;
-
-    if (!engine || engine.state.isComplete) {
-      if (engine?.state.gameResults) {
-        onGameComplete(engine.state.gameResults);
-      } else {
-        onExit();
-      }
-      return;
-    }
-
     setIsExiting(true);
-    timer.stop();
 
-    try {
-      const results = await engine.quit();
-      if (results.wordsCompleted > 0) {
-        onGameComplete(results);
-      } else {
-        onExit();
-      }
-    } catch (err) {
-      console.error('Failed to save the run on exit:', err);
-      onExit();
+    const results = await endRun();
+    if (results && results.wordsCompleted > 0) {
+      onFinished(results);
+    } else {
+      onLeave();
+    }
+  };
+
+  // Move on: to the next word, or to the results if the run is over
+  const handleNext = () => {
+    if (isRunOver) {
+      void finishRun();
+    } else {
+      nextWord();
     }
   };
 
   // The end-run button asks first once there is a score to bank, so a stray
   // tap cannot end a long run
   const handleEndRunClick = () => {
-    const answered = currentWordIndex + (showResult ? 1 : 0);
+    const answered = wordNumber - 1 + (showResult ? 1 : 0);
     if (answered === 0 || isRunOver) {
-      void endRun();
+      void finishRun();
     } else {
       setConfirmingEnd(true);
     }
@@ -223,11 +135,11 @@ function GameScreen({
   // Keyboard play: 1-4 pick a definition, Enter or Space moves on, W winnows,
   // D divulges, Esc ends the run. The handlers change on every render, so the
   // listener reads the latest ones through a ref.
-  const keyActions = useRef({ handleAnswer, handleNext, handleEndRunClick, handleWinnowClick, handleDivulgeClick });
+  const keyActions = useRef({ handleAnswer, handleNext, handleEndRunClick, winnow, divulge });
   const keyState = useRef({ showResult, confirmingEnd, winnowedIndices, optionCount: 0 });
 
   useEffect(() => {
-    keyActions.current = { handleAnswer, handleNext, handleEndRunClick, handleWinnowClick, handleDivulgeClick };
+    keyActions.current = { handleAnswer, handleNext, handleEndRunClick, winnow, divulge };
     keyState.current = { showResult, confirmingEnd, winnowedIndices, optionCount: currentWord?.definitions.length ?? 0 };
   });
 
@@ -254,14 +166,14 @@ function GameScreen({
       } else if ((key === 'enter' || key === ' ') && !onButton) {
         if (state.showResult) {
           event.preventDefault();
-          void actions.handleNext();
+          actions.handleNext();
         }
       } else if (key === 'n' && state.showResult) {
-        void actions.handleNext();
+        actions.handleNext();
       } else if (key === 'w') {
-        void actions.handleWinnowClick();
+        void actions.winnow();
       } else if (key === 'd') {
-        void actions.handleDivulgeClick();
+        void actions.divulge();
       } else if (key === 'escape') {
         if (state.confirmingEnd) setConfirmingEnd(false);
         else actions.handleEndRunClick();
@@ -280,19 +192,11 @@ function GameScreen({
     );
   }
 
-  if (error) {
+  if (error || !currentWord) {
     return (
       <div className="error-container" role="alert">
         <p className="error-text">Couldn't start a game. Check your connection and try again.</p>
-        <button className="text-button is-primary" onClick={onExit}>back to the start</button>
-      </div>
-    );
-  }
-
-  if (!currentWord || !engine) {
-    return (
-      <div className="loading-container">
-        <p className="loading-text">Loading...</p>
+        <button className="text-button is-primary" onClick={onLeave}>back to the start</button>
       </div>
     );
   }
@@ -306,7 +210,7 @@ function GameScreen({
           {confirmingEnd ? (
             <div className="end-run-confirm" role="group" aria-label="End this run?">
               <span className="end-run-question">end run and bank {sessionScore} pts?</span>
-              <button className="end-run-button end-run-yes" onClick={() => void endRun()} disabled={isExiting}>
+              <button className="end-run-button end-run-yes" onClick={() => void finishRun()} disabled={isExiting}>
                 end run
               </button>
               <button className="end-run-button" onClick={() => setConfirmingEnd(false)} disabled={isExiting}>
@@ -341,7 +245,7 @@ function GameScreen({
       </header>
 
       <div className="game-container">
-        <div key={currentWordIndex}>
+        <div key={currentWord.historyId}>
           <WordDisplay
             word={currentWord.word}
             pos={currentWord.pos}
@@ -371,10 +275,10 @@ function GameScreen({
             )}
 
             {/* Shown once the word is answered. After the last strike it leads to the results. */}
-            {mode === 'endless' && showResult && (
+            {showResult && (
               <div className="next-word-container">
                 {isRunOver && <span className="run-over-note">that was your third strike</span>}
-                <button onClick={handleNext} className="next-word-button">
+                <button onClick={handleNext} className="next-word-button" disabled={isExiting}>
                   {isRunOver ? 'see results →' : 'next word →'}
                 </button>
               </div>
@@ -383,24 +287,14 @@ function GameScreen({
         </div>
       </div>
 
-      <div style={{ display: 'none' }}>
-        <Timer
-          timeRemaining={timer.timeRemaining}
-          isRunning={timer.isRunning}
-          onTick={timer.setTime}
-          onTimeout={handleTimeout}
-        />
-      </div>
-
       <StrikeCounter
         strikes={strikes}
         hintsRemaining={hintsRemaining}
-        currentWord={currentWordIndex + 1}
-        totalWords={mode === 'endless' ? undefined : totalWords}
+        currentWord={wordNumber}
         divulged={divulgedEarly}
-        onDivulge={handleDivulgeClick}
+        onDivulge={divulge}
         divulgeDisabled={divulgedEarly || selectedDefinition !== null}
-        onWinnow={handleWinnowClick}
+        onWinnow={winnow}
         winnowDisabled={winnowedIndices.length >= 3 || selectedDefinition !== null || hintsRemaining === 0 || divulgedEarly}
       />
 

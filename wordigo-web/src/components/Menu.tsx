@@ -1,158 +1,131 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../hooks/useAuth';
 import './Menu.css';
-
-interface User {
-  id: number;
-  email: string;
-  username: string;
-  name?: string;
-  profilePicture?: string;
-}
 
 interface MenuProps {
   isOpen: boolean;
   onClose: () => void;
-  user: User | null;
-  isGuest: boolean;
-  onProfile?: () => void;
-  onSettings?: () => void;
-  onHistory?: () => void;
-  onWordLookup?: () => void;
-  onAbout?: () => void;
-  onHelp?: () => void;
-  onLogout?: () => void;
-  onLogin?: () => void;
 }
 
-const Menu: React.FC<MenuProps> = ({
-  isOpen,
-  onClose,
-  user,
-  isGuest,
-  onProfile,
-  onSettings,
-  onHistory,
-  onWordLookup,
-  onAbout,
-  onHelp,
-  onLogout,
-  onLogin
-}) => {
-  const [shouldRender, setShouldRender] = useState(false);
+/** Every page the menu leads to, in order. Defined once, here. */
+const MENU_ITEMS: Array<{ label: string; path: string; needsAccount?: boolean }> = [
+  { label: 'pro·file', path: '/profile', needsAccount: true },
+  { label: 'game his·to·ry', path: '/history', needsAccount: true },
+  { label: 'word look·up', path: '/lookup' },
+  { label: 'set·tings', path: '/settings' },
+  { label: 'help & tu·to·ri·al', path: '/help' },
+  { label: 'a·bout de·find·able', path: '/about' },
+];
+
+const Menu: React.FC<MenuProps> = ({ isOpen, onClose }) => {
+  const navigate = useNavigate();
+  const { user, isGuest, logOut } = useAuth();
+
+  const [shouldRender, setShouldRender] = useState(isOpen);
   const [isAnimating, setIsAnimating] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
-      setShouldRender(true);
-      // Small delay to let the browser render the closed state before opening
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          setIsAnimating(true);
-        });
+      // Render closed first, then open on the next frames, so it slides down
+      let second = 0;
+      const first = requestAnimationFrame(() => {
+        setShouldRender(true);
+        second = requestAnimationFrame(() => setIsAnimating(true));
       });
-    } else {
-      setIsAnimating(false);
-      // Wait for slide-up animation to complete before unmounting
-      const timer = setTimeout(() => {
-        setShouldRender(false);
-      }, 300); // Match transition duration
-      return () => clearTimeout(timer);
+      return () => {
+        cancelAnimationFrame(first);
+        cancelAnimationFrame(second);
+      };
     }
+
+    // Wait for the slide-up to finish before removing the panel
+    const closing = requestAnimationFrame(() => setIsAnimating(false));
+    const timer = setTimeout(() => setShouldRender(false), 300); // Matches the transition
+    return () => {
+      cancelAnimationFrame(closing);
+      clearTimeout(timer);
+    };
   }, [isOpen]);
+
+  // Esc closes the menu
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!shouldRender) return null;
 
+  const go = (path: string) => {
+    onClose();
+    navigate(path);
+  };
+
   return (
-    <>
-      {/* Menu Panel */}
-      <div
-        className={`menu-panel ${isAnimating ? 'is-open' : ''}`}
-      >
-        <div className="menu-header">
-          <h2 className="menu-title">me·nu</h2>
-          <button className="menu-close" onClick={onClose} aria-label="Close">
-            ✕
-          </button>
-        </div>
-
-        <div className="menu-content">
-          {/* User Info Section */}
-          {user && (
-            <div className="menu-user-section">
-              <div className="menu-user-avatar">
-                {user.profilePicture ? (
-                  <img src={user.profilePicture} alt={user.username} />
-                ) : (
-                  <div className="menu-user-initials">
-                    {user.username.charAt(0).toUpperCase()}
-                  </div>
-                )}
-              </div>
-              <div className="menu-user-info">
-                <div className="menu-user-name">{user.name || user.username}</div>
-                <div className="menu-user-email">@{user.username}</div>
-              </div>
-            </div>
-          )}
-
-          {isGuest && (
-            <div className="menu-guest-section">
-              <div className="menu-guest-text">Playing as Guest</div>
-              <button className="menu-guest-login" onClick={onLogin}>
-                Log in or sign up to save progress
-              </button>
-            </div>
-          )}
-
-          {/* Menu Items */}
-          <nav className="menu-nav">
-            {user && onProfile && (
-              <button className="menu-item" onClick={() => { onProfile(); onClose(); }}>
-                <span className="menu-item-text">pro·file</span>
-              </button>
-            )}
-
-            {user && onHistory && (
-              <button className="menu-item" onClick={() => { onHistory(); onClose(); }}>
-                <span className="menu-item-text">game his·to·ry</span>
-              </button>
-            )}
-
-            {onWordLookup && (
-              <button className="menu-item" onClick={() => { onWordLookup(); onClose(); }}>
-                <span className="menu-item-text">word look·up</span>
-              </button>
-            )}
-
-            {onSettings && (
-              <button className="menu-item" onClick={() => { onSettings(); onClose(); }}>
-                <span className="menu-item-text">set·tings</span>
-              </button>
-            )}
-
-            <button className="menu-item" onClick={() => { onHelp?.(); onClose(); }}>
-              <span className="menu-item-text">help & tu·to·ri·al</span>
-            </button>
-
-            <button className="menu-item" onClick={() => { onAbout?.(); onClose(); }}>
-              <span className="menu-item-text">a·bout de·find·able</span>
-            </button>
-          </nav>
-
-          {/* Logout Button */}
-          {user && onLogout && (
-            <div className="menu-footer">
-              <button
-                className="menu-logout"
-                onClick={() => { onLogout(); onClose(); }}
-              >
-                Log Out
-              </button>
-            </div>
-          )}
-        </div>
+    <div className={`menu-panel ${isAnimating ? 'is-open' : ''}`}>
+      <div className="menu-header">
+        <h2 className="menu-title">me·nu</h2>
+        <button className="menu-close" onClick={onClose} aria-label="Close menu">
+          ✕
+        </button>
       </div>
-    </>
+
+      <div className="menu-content">
+        {user && (
+          <div className="menu-user-section">
+            <div className="menu-user-avatar">
+              {user.profilePicture ? (
+                <img src={user.profilePicture} alt="" />
+              ) : (
+                <div className="menu-user-initials">
+                  {user.username.charAt(0).toUpperCase()}
+                </div>
+              )}
+            </div>
+            <div className="menu-user-info">
+              <div className="menu-user-name">{user.name || user.username}</div>
+              <div className="menu-user-email">@{user.username}</div>
+            </div>
+          </div>
+        )}
+
+        {isGuest && (
+          <div className="menu-guest-section">
+            <div className="menu-guest-text">Playing as Guest</div>
+            <button className="menu-guest-login" onClick={() => go('/login')}>
+              Log in or sign up to save progress
+            </button>
+          </div>
+        )}
+
+        <nav className="menu-nav" aria-label="Pages">
+          {MENU_ITEMS.filter(item => !item.needsAccount || user).map(item => (
+            <button key={item.path} className="menu-item" onClick={() => go(item.path)}>
+              <span className="menu-item-text">{item.label}</span>
+            </button>
+          ))}
+        </nav>
+
+        {user && (
+          <div className="menu-footer">
+            <button
+              className="menu-logout"
+              onClick={() => {
+                logOut();
+                go('/');
+              }}
+            >
+              Log Out
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
   );
 };
 

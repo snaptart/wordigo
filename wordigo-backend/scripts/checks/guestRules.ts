@@ -36,6 +36,13 @@ const EXPECTED_WORD_KEYS = ['band', 'definitions', 'historyId', 'pos', 'posName'
 run(async () => {
   const session = `session_check_${Date.now()}`;
   const stranger = `session_stranger_${Date.now()}`;
+  // A player has one open run per mode, so games started on the side need a session of their own
+  const side = `session_side_${Date.now()}`;
+  const get = async (path: string, sessionId: string) => {
+    const response = await fetch(`${base}${path}`, { headers: { 'X-Session-Id': sessionId } });
+    const json: any = await response.json().catch(() => ({}));
+    return { status: response.status, data: json.data, text: JSON.stringify(json) };
+  };
   const answer = (gameId: number, historyId: number, selectedIndex: unknown, as: string = session) =>
     post('/game/submit-word', { gameId, historyId, selectedIndex }, as);
 
@@ -139,24 +146,52 @@ run(async () => {
   check('the next right answer starts a new streak at 10 x band', r.data.pointsEarned === 10 * bands[4] && r.data.streak === 1, r.data);
   expectedScore += 10 * bands[4];
 
+  section('Carrying on a run');
+  let open = await get('/game/current?mode=endless', session);
+  check('the open run can be asked for', open.status === 200 && open.data.game?.gameId === gameId, open.text.slice(0, 200));
+  const resumed = open.data.game;
+  check('it carries the score, streak and strikes so far', resumed.sessionScore === expectedScore && resumed.streak === 1 && resumed.strikes === 1 && resumed.wordsCompleted === 5 && resumed.correctWords === 4, { score: resumed.sessionScore, streak: resumed.streak, strikes: resumed.strikes, done: resumed.wordsCompleted });
+  check('it holds the words not yet answered, in order', JSON.stringify(resumed.words.map((w: any) => w.historyId)) === JSON.stringify(words.slice(5).map((w: any) => w.historyId)), resumed.words.map((w: any) => w.historyId));
+  check('each is the same question as before: same word, same definitions in the same order', resumed.words.every((w: any, i: number) => w.word === words[5 + i].word && JSON.stringify(w.definitions) === JSON.stringify(words[5 + i].definitions)));
+  const resumeLeaks = LEAKY_KEYS.filter(key => open.text.includes(`"${key}"`));
+  check('and gives no answer away', resumeLeaks.length === 0, resumeLeaks);
+  open = await get('/game/current?mode=endless', stranger);
+  check('another session has no run to carry on', open.status === 200 && open.data.game === null, open.text);
+
+  const earlier = await post('/game/start', { difficulty: 'medium', sessionId: side, timerEnabled: false }, side);
+  const firstWord = earlier.data.words[0];
+  r = await answer(earlier.data.gameId, firstWord.historyId, (await questionRecord(firstWord.historyId)).correctIndex, side);
+  const second = await post('/game/start', { difficulty: 'medium', sessionId: side, timerEnabled: false }, side);
+  const closed = await prisma.wordigo_games.findUniqueOrThrow({ where: { id: earlier.data.gameId } });
+  check('starting another run closes the earlier one and banks its score', closed.gameStatus === 'completed' && closed.failReason === 'quit' && closed.finalScore === 30, { status: closed.gameStatus, reason: closed.failReason, score: closed.finalScore });
+  open = await get('/game/current?mode=endless', side);
+  check('the run to carry on is now the new one', open.data.game?.gameId === second.data.gameId && open.data.game.wordsCompleted === 0 && open.data.game.words.length === 10, open.data.game?.gameId);
+  r = await answer(earlier.data.gameId, earlier.data.words[1].historyId, 0, side);
+  check('the closed run takes no more answers', r.status === 409, r.status);
+  await post('/game/complete', { gameId: second.data.gameId, timeRemaining: 0, reason: 'quit' }, side);
+  open = await get('/game/current?mode=endless', side);
+  check('an ended run is not offered again', open.data.game === null, open.text);
+  open = await get('/game/current?mode=endless', session);
+  check('none of that touched the main run', open.data.game?.gameId === gameId, open.data.game?.gameId);
+
   section('Other games');
-  const other = await post('/game/start', { difficulty: 'medium', sessionId: session, timerEnabled: false }, session);
+  const other = await post('/game/start', { difficulty: 'medium', sessionId: side, timerEnabled: false }, side);
   r = await answer(gameId, other.data.words[0].historyId, 0);
   check('a word from another game is refused', r.status === 404, r.status);
   r = await post('/game/divulge', { gameId, historyId: other.data.words[0].historyId }, session);
   check('...also for divulge', r.status === 404, r.status);
-  await post('/game/complete', { gameId: other.data.gameId, timeRemaining: 0, reason: 'quit' }, session);
+  await post('/game/complete', { gameId: other.data.gameId, timeRemaining: 0, reason: 'quit' }, side);
 
   section('Other difficulties');
-  const hard = await post('/game/start', { difficulty: 'hardest', sessionId: session, timerEnabled: false }, session);
+  const hard = await post('/game/start', { difficulty: 'hardest', sessionId: side, timerEnabled: false }, side);
   const hardBands = (await Promise.all(hard.data.words.map((w: any) => questionRecord(w.historyId)))).map(q => q.band);
   check('hardest is band 5 words', hard.status === 200 && hard.data.band === 5 && hardBands.every(band => band === 5), hardBands);
   const hardFirst = hard.data.words[0];
-  r = await answer(hard.data.gameId, hardFirst.historyId, (await questionRecord(hardFirst.historyId)).correctIndex);
+  r = await answer(hard.data.gameId, hardFirst.historyId, (await questionRecord(hardFirst.historyId)).correctIndex, side);
   check('a band 5 word scores 50: guests are scored like everyone else', r.data.pointsEarned === 50, r.data.pointsEarned);
-  r = await post('/game/complete', { gameId: hard.data.gameId, timeRemaining: 0, reason: 'quit' }, session);
+  r = await post('/game/complete', { gameId: hard.data.gameId, timeRemaining: 0, reason: 'quit' }, side);
   check('ending a run banks it: reason quit, score 50, nothing missed', r.status === 200 && r.data.reason === 'quit' && r.data.finalScore === 50 && r.data.missedWords.length === 0 && r.data.bestStreak === 1, r.data);
-  r = await post('/game/complete', { gameId: hard.data.gameId, timeRemaining: 0, reason: 'quit' }, session);
+  r = await post('/game/complete', { gameId: hard.data.gameId, timeRemaining: 0, reason: 'quit' }, side);
   check('ending it twice changes nothing', r.status === 200 && r.data.finalScore === 50, r.data);
 
   section('Guest settings from the device');
@@ -171,33 +206,33 @@ run(async () => {
   };
 
   const filtered = await post('/game/start', {
-    difficulty: 'medium', sessionId: session, timerEnabled: false,
+    difficulty: 'medium', sessionId: side, timerEnabled: false,
     settings: { categories: ['places_locations'], wordLengthFilter: 'short' },
-  }, session);
+  }, side);
   let filteredDomains = await domainsOf(filtered.data.words.map((w: any) => w.historyId));
   check('Word Categories from the device are honoured', filtered.status === 200 && filtered.data.words.length === 10 && filteredDomains.every(id => placeDomainIds.has(id)), filteredDomains);
   check('...and so is the word length', filtered.data.words.every((w: any) => w.word.length <= 7), filtered.data.words.map((w: any) => w.word));
-  const filteredBatch = await post('/game/fetch-next-batch', { gameId: filtered.data.gameId, batchSize: 5 }, session);
+  const filteredBatch = await post('/game/fetch-next-batch', { gameId: filtered.data.gameId, batchSize: 5 }, side);
   filteredDomains = await domainsOf(filteredBatch.data.words.map((w: any) => w.historyId));
   check('later batches keep the same filters', filteredBatch.data.words.length === 5 && filteredDomains.every(id => placeDomainIds.has(id)) && filteredBatch.data.words.every((w: any) => w.word.length <= 7), filteredBatch.data.words.map((w: any) => w.word));
-  await post('/game/complete', { gameId: filtered.data.gameId, timeRemaining: 0, reason: 'quit' }, session);
+  await post('/game/complete', { gameId: filtered.data.gameId, timeRemaining: 0, reason: 'quit' }, side);
 
   const junk = await post('/game/start', {
-    difficulty: 'medium', sessionId: session, timerEnabled: false,
+    difficulty: 'medium', sessionId: side, timerEnabled: false,
     settings: { categories: ['no_such_group', 42, null], wordLengthFilter: 'enormous' }, startBand: 'high',
-  }, session);
+  }, side);
   check('nonsense settings are ignored, the game starts unfiltered', junk.status === 200 && junk.data.words.length === 10 && junk.data.band === 3, { status: junk.status, band: junk.data?.band });
-  await post('/game/complete', { gameId: junk.data.gameId, timeRemaining: 0, reason: 'quit' }, session);
+  await post('/game/complete', { gameId: junk.data.gameId, timeRemaining: 0, reason: 'quit' }, side);
 
-  const guestAdaptive = await post('/game/start', { difficulty: 'adaptive', sessionId: session, timerEnabled: false, startBand: 4 }, session);
+  const guestAdaptive = await post('/game/start', { difficulty: 'adaptive', sessionId: side, timerEnabled: false, startBand: 4 }, side);
   const guestAdaptiveBands = (await Promise.all(guestAdaptive.data.words.map((w: any) => questionRecord(w.historyId)))).map(q => q.band);
   check('a guest can play adaptive, starting at the band their device remembers', guestAdaptive.status === 200 && guestAdaptive.data.adaptive === true && guestAdaptive.data.band === 4 && guestAdaptiveBands.every(band => band === 4), { band: guestAdaptive.data.band, guestAdaptiveBands });
-  const outOfRange = await post('/game/start', { difficulty: 'adaptive', sessionId: session, timerEnabled: false, startBand: 99 }, session);
+  const outOfRange = await post('/game/start', { difficulty: 'adaptive', sessionId: side, timerEnabled: false, startBand: 99 }, side);
   check('an out-of-range start band is clamped', outOfRange.data.band === 5, outOfRange.data.band);
-  const fixedIgnoresBand = await post('/game/start', { difficulty: 'easy', sessionId: session, timerEnabled: false, startBand: 5 }, session);
+  const fixedIgnoresBand = await post('/game/start', { difficulty: 'easy', sessionId: side, timerEnabled: false, startBand: 5 }, side);
   check('a start band does not override a fixed difficulty', fixedIgnoresBand.data.band === 1 && fixedIgnoresBand.data.adaptive === false, fixedIgnoresBand.data.band);
   for (const started of [guestAdaptive, outOfRange, fixedIgnoresBand]) {
-    await post('/game/complete', { gameId: started.data.gameId, timeRemaining: 0, reason: 'quit' }, session);
+    await post('/game/complete', { gameId: started.data.gameId, timeRemaining: 0, reason: 'quit' }, side);
   }
 
   section('More words');

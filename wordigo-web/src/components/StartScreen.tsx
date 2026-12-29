@@ -1,15 +1,29 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useMenu } from '../hooks/useMenu';
+import { getCurrentGame } from '../services/api';
+import type { ResumableGame } from '../types/index';
 import './StartScreen.css';
 
-interface StartScreenProps {
-  onSelectMode: (mode: 'endless' | 'sprint' | 'categories' | 'daily') => void;
-  onMenuClick: () => void;
-}
+const StartScreen: React.FC = () => {
+  const navigate = useNavigate();
+  const { toggleMenu } = useMenu();
 
-const StartScreen: React.FC<StartScreenProps> = ({
-  onSelectMode,
-  onMenuClick
-}) => {
+  // A run left open by a refresh or the back button can be carried on
+  const [openRun, setOpenRun] = useState<ResumableGame | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    getCurrentGame('endless')
+      .then(game => {
+        if (!cancelled) setOpenRun(game);
+      })
+      .catch(() => undefined); // The card simply starts a new run
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   return (
     <div className="start-screen">
       <header className="start-screen-header">
@@ -17,11 +31,7 @@ const StartScreen: React.FC<StartScreenProps> = ({
 
         <h1 className="app-title">de·find·able</h1>
 
-        <button
-          className="menu-button"
-          onClick={onMenuClick}
-          aria-label="Menu"
-        >
+        <button className="menu-button" onClick={toggleMenu} aria-label="Menu">
           <div className="hamburger-line"></div>
           <div className="hamburger-line"></div>
           <div className="hamburger-line"></div>
@@ -29,43 +39,41 @@ const StartScreen: React.FC<StartScreenProps> = ({
       </header>
 
       <main className="start-screen-content">
-        <button
-          className="daily-challenge daily-challenge-disabled"
-          disabled
-        >
+        <button className="daily-challenge daily-challenge-disabled" disabled>
           <div className="mode-content dictionary-style">
             <span className="mode-word">dai·ly chal·lenge</span>
             <span className="mode-pronunciation">/ ˈdeɪli ˈtʃælɪndʒ /</span>
             <span className="mode-pos">noun phrase</span>
             <span className="mode-metadata">[MODE - Timed; DURATION - 2 minutes, COMPETITION - The entire planet]</span>
             <span className="mode-definition">: a unique game refreshed every day; compete with players worldwide for the best score</span>
+            <span className="mode-soon">coming soon</span>
           </div>
         </button>
 
         <div className="game-modes">
-          <button
-            className="game-mode-card"
-            onClick={() => onSelectMode('endless')}
-          >
+          <button className="game-mode-card" onClick={() => navigate('/play/endless')}>
             <div className="mode-content dictionary-style">
               <span className="mode-word">end·less</span>
               <span className="mode-pronunciation">/ ˈendləs /</span>
               <span className="mode-pos">adjective</span>
               <span className="mode-metadata">[MODE - Leisurely; DIFFICULTY - Player choice, Adaptive]</span>
               <span className="mode-definition">: play continuously with no time limit; three strikes and you're out</span>
+              {openRun && (
+                <span className="mode-resume">
+                  run in progress: word {openRun.wordsCompleted + 1}, {openRun.sessionScore} pts. Carry on →
+                </span>
+              )}
             </div>
           </button>
 
-          <button
-            className="game-mode-card game-mode-disabled"
-            disabled
-          >
+          <button className="game-mode-card game-mode-disabled" disabled>
             <div className="mode-content dictionary-style">
               <span className="mode-word">sprint</span>
               <span className="mode-pronunciation">/ sprɪnt /</span>
               <span className="mode-pos">noun</span>
               <span className="mode-metadata">[MODE - Timed; DURATION - Player choice; DIFFICULTY - Player choice, Adaptive]</span>
               <span className="mode-definition">: race against the clock; three strikes and you're out</span>
+              <span className="mode-soon">coming soon</span>
             </div>
           </button>
         </div>

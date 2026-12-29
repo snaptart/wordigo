@@ -16,6 +16,9 @@ import {
   completeGame,
   getDifficultyPresets,
   fetchNextBatch,
+  getCurrentGame,
+  GAME_MODES,
+  GameMode,
   GameError,
   GameCaller,
   CompleteReason
@@ -167,6 +170,7 @@ export async function start(req: Request, res: Response) {
       userId: caller.userId,
       sessionId: caller.sessionId,
       timerEnabled,
+      mode: GAME_MODES.includes(req.body.mode) ? (req.body.mode as GameMode) : undefined,
       deviceSettings: req.body.settings && typeof req.body.settings === 'object' ? req.body.settings : undefined,
       startBand: req.body.startBand,
     });
@@ -177,6 +181,26 @@ export async function start(req: Request, res: Response) {
     });
   } catch (error) {
     sendError(res, error, 'Failed to start game');
+  }
+}
+
+/**
+ * GET /api/game/current?mode=endless
+ * The caller's open run in a mode, ready to carry on, or null. This is what
+ * lets a refresh or the back button leave a run intact.
+ */
+export async function current(req: Request, res: Response) {
+  try {
+    const mode = typeof req.query.mode === 'string' && GAME_MODES.includes(req.query.mode as GameMode)
+      ? req.query.mode
+      : 'endless';
+
+    res.json({
+      success: true,
+      data: { game: await getCurrentGame(getCaller(req), mode) },
+    });
+  } catch (error) {
+    sendError(res, error, 'Failed to look for a game in progress');
   }
 }
 

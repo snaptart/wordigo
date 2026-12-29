@@ -1,15 +1,20 @@
 import React, { useState } from 'react';
-import { logIn, errorMessage, type CurrentUser } from '../services/api';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { logIn as logInRequest, errorMessage } from '../services/api';
+import { useAuth } from '../hooks/useAuth';
+import { useFeatures } from '../hooks/useFeatures';
 import './Auth.css';
 
-interface LoginProps {
-  onLoginSuccess: (user: CurrentUser, accessToken: string) => void;
-  onSwitchToSignUp: () => void;
-  /** Carry on without an account */
-  onSkip?: () => void;
-}
+const Login: React.FC = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { logIn } = useAuth();
+  const features = useFeatures();
 
-const Login: React.FC<LoginProps> = ({ onLoginSuccess, onSwitchToSignUp, onSkip }) => {
+  // Where to go once logged in: the page that sent the player here, or the start
+  const state = location.state as { from?: string; notice?: string } | null;
+  const destination = state?.from || '/';
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
@@ -28,8 +33,9 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess, onSwitchToSignUp, onSkip 
     setIsLoading(true);
 
     try {
-      const result = await logIn({ email, password, rememberMe });
-      onLoginSuccess(result.user, result.accessToken);
+      const result = await logInRequest({ email, password, rememberMe });
+      logIn(result.user, result.accessToken);
+      navigate(destination, { replace: true });
     } catch (err) {
       setError(errorMessage(err, "Couldn't log you in. Check your connection and try again."));
       setIsLoading(false);
@@ -46,6 +52,8 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess, onSwitchToSignUp, onSkip 
             <span className="entry-pos">verb</span>
           </h1>
           <span className="entry-def">: to pick up where you left off, with your score, your hints and your history</span>
+
+          {state?.notice && <p className="page-status is-success" role="status">{state.notice}</p>}
 
           <form onSubmit={handleSubmit} noValidate>
             <label className="field">
@@ -90,6 +98,10 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess, onSwitchToSignUp, onSkip 
               <button type="submit" className="text-button is-primary" disabled={isLoading}>
                 {isLoading ? 'logging in…' : 'log in'}
               </button>
+              {/* Only offered when this deployment can send email */}
+              {features.passwordReset && (
+                <Link className="text-button" to="/forgot-password">forgot your password?</Link>
+              )}
             </div>
           </form>
         </section>
@@ -97,14 +109,8 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess, onSwitchToSignUp, onSkip 
         <section className="entry">
           <span className="entry-note">No account yet? It takes a minute, and it keeps your scores.</span>
           <div className="button-row">
-            <button className="text-button" onClick={onSwitchToSignUp} disabled={isLoading}>
-              sign up
-            </button>
-            {onSkip && (
-              <button className="text-button" onClick={onSkip} disabled={isLoading}>
-                keep playing as a guest
-              </button>
-            )}
+            <Link className="text-button" to="/signup" state={state}>sign up</Link>
+            <Link className="text-button" to="/">keep playing as a guest</Link>
           </div>
         </section>
       </main>

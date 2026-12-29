@@ -2,18 +2,13 @@ import React, { useState } from 'react';
 import PageHeader from './PageHeader';
 import { resetGameHints } from '../services/firstUse';
 
-interface HelpProps {
-  onBack: () => void;
-  onMenuClick: () => void;
-}
-
 /** How the game works, set out as dictionary entries. */
-const Help: React.FC<HelpProps> = ({ onBack, onMenuClick }) => {
+const Help: React.FC = () => {
   const [hintsReset, setHintsReset] = useState(false);
 
   return (
     <div className="page">
-      <PageHeader title="help" onBack={onBack} onMenuClick={onMenuClick} />
+      <PageHeader title="help" />
 
       <main className="page-main">
         <section className="entry">

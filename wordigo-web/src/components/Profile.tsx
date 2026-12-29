@@ -1,24 +1,8 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import PageHeader from './PageHeader';
 import { updateProfile, changePassword, errorMessage } from '../services/api';
-
-interface User {
-  id: number;
-  email: string;
-  username: string;
-  name?: string;
-  profilePicture?: string;
-  emailVerified?: boolean;
-  createdAt?: string;
-}
-
-interface ProfileProps {
-  user: User | null;
-  onBack: () => void;
-  onMenuClick: () => void;
-  onLogout: () => void;
-  onUpdateProfile: (updatedUser: User) => void;
-}
+import { useAuth } from '../hooks/useAuth';
 
 interface Status {
   kind: 'success' | 'error';
@@ -30,7 +14,9 @@ function formatDate(dateString?: string): string {
   return new Date(dateString).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 }
 
-const Profile: React.FC<ProfileProps> = ({ user, onBack, onMenuClick, onLogout, onUpdateProfile }) => {
+const Profile: React.FC = () => {
+  const navigate = useNavigate();
+  const { user, updateUser, logOut } = useAuth();
   const [isEditing, setIsEditing] = useState(false);
   const [name, setName] = useState(user?.name || '');
   const [email, setEmail] = useState(user?.email || '');
@@ -53,7 +39,7 @@ const Profile: React.FC<ProfileProps> = ({ user, onBack, onMenuClick, onLogout, 
 
     try {
       await updateProfile({ name, email });
-      onUpdateProfile({ ...user, name, email });
+      updateUser({ ...user, name, email });
       setAccountStatus({ kind: 'success', text: 'saved' });
       setIsEditing(false);
     } catch (error) {
@@ -115,7 +101,7 @@ const Profile: React.FC<ProfileProps> = ({ user, onBack, onMenuClick, onLogout, 
 
   return (
     <div className="page">
-      <PageHeader title="pro·file" onBack={onBack} onMenuClick={onMenuClick} />
+      <PageHeader title="pro·file" />
 
       <main className="page-main">
         <section className="entry" aria-labelledby="profile-account">
@@ -241,7 +227,13 @@ const Profile: React.FC<ProfileProps> = ({ user, onBack, onMenuClick, onLogout, 
 
         <section className="entry">
           <div className="button-row">
-            <button className="text-button is-danger" onClick={onLogout}>
+            <button
+              className="text-button is-danger"
+              onClick={() => {
+                logOut();
+                navigate('/');
+              }}
+            >
               log out
             </button>
           </div>

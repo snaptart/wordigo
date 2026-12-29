@@ -228,6 +228,13 @@
   opacity: 0.45;
 }
 
+/* A link that sits among the buttons looks like one */
+a.text-button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
 /* The one that does the main thing on the page */
 .text-button.is-primary {
   color: var(--color-text-black);

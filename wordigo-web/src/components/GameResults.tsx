@@ -3,7 +3,10 @@ import './GameResults.css';
 
 interface GameResultsProps {
   results: CompleteGameResponse;
+  /** Start another run in the same mode */
   onPlayAgain: () => void;
+  /** Go back to the start screen */
+  onDone: () => void;
   timerEnabled?: boolean;
 }
 
@@ -14,7 +17,7 @@ const TITLES: Record<CompleteGameResponse['reason'], string> = {
   completed: 'Game Complete!',
 };
 
-function GameResults({ results, onPlayAgain, timerEnabled = true }: GameResultsProps) {
+function GameResults({ results, onPlayAgain, onDone, timerEnabled = true }: GameResultsProps) {
   // Accuracy is out of the words the player actually answered, not the words
   // that happened to be loaded for the game
   const answered = results.wordsCompleted;
@@ -103,6 +106,10 @@ function GameResults({ results, onPlayAgain, timerEnabled = true }: GameResultsP
 
         <button className="play-again-button" onClick={onPlayAgain}>
           Play Again
+        </button>
+
+        <button className="text-button results-done" onClick={onDone}>
+          back to the start
         </button>
       </div>
     </div>

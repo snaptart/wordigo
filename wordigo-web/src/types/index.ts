@@ -31,6 +31,10 @@ export interface PreloadedWord {
   timer: number;
   /** The word's difficulty band (1-5): what a right answer is scored at */
   band?: number;
+  /** In a resumed run: positions already ruled out by winnow hints */
+  winnowed?: number[];
+  /** In a resumed run: the entries were shown before the word was answered */
+  divulged?: boolean;
 }
 
 /**
@@ -65,6 +69,22 @@ export interface StartGameResponse {
   band?: number;              // The band the first words are drawn from
   adaptive?: boolean;         // Whether the band follows the player's answers
   words: PreloadedWord[];
+}
+
+/** A run that was left open (a refresh, the back button) and can be carried on. */
+export interface ResumableGame {
+  gameId: number;
+  mode: string;
+  difficulty: string;
+  band: number;
+  adaptive: boolean;
+  strikes: number;
+  sessionScore: number;
+  streak: number;
+  hintsRemaining: number;
+  wordsCompleted: number;         // Words answered so far
+  correctWords: number;
+  words: PreloadedWord[];         // Issued and not yet answered, in order
 }
 
 export interface SubmitWordResponse {

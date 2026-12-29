@@ -1,15 +1,18 @@
 import React, { useState } from 'react';
-import { signUp, errorMessage, type CurrentUser } from '../services/api';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { signUp, errorMessage } from '../services/api';
+import { useAuth } from '../hooks/useAuth';
 import './Auth.css';
 
-interface SignUpProps {
-  onSignUpSuccess: (user: CurrentUser, accessToken: string) => void;
-  onSwitchToLogin: () => void;
-  /** Carry on without an account */
-  onSkip?: () => void;
-}
+const SignUp: React.FC = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { logIn } = useAuth();
 
-const SignUp: React.FC<SignUpProps> = ({ onSignUpSuccess, onSwitchToLogin, onSkip }) => {
+  // Where to go once signed up: the page that sent the player here, or the start
+  const state = location.state as { from?: string } | null;
+  const destination = state?.from || '/';
+
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -51,7 +54,8 @@ const SignUp: React.FC<SignUpProps> = ({ onSignUpSuccess, onSwitchToLogin, onSki
 
     try {
       const result = await signUp({ email, username, password, name: name || username });
-      onSignUpSuccess(result.user, result.accessToken);
+      logIn(result.user, result.accessToken);
+      navigate(destination, { replace: true });
     } catch (err) {
       setError(errorMessage(err, "Couldn't create your account. Check your connection and try again."));
       setIsLoading(false);
@@ -148,14 +152,8 @@ const SignUp: React.FC<SignUpProps> = ({ onSignUpSuccess, onSwitchToLogin, onSki
         <section className="entry">
           <span className="entry-note">Already have an account?</span>
           <div className="button-row">
-            <button className="text-button" onClick={onSwitchToLogin} disabled={isLoading}>
-              log in
-            </button>
-            {onSkip && (
-              <button className="text-button" onClick={onSkip} disabled={isLoading}>
-                keep playing as a guest
-              </button>
-            )}
+            <Link className="text-button" to="/login" state={state}>log in</Link>
+            <Link className="text-button" to="/">keep playing as a guest</Link>
           </div>
         </section>
       </main>
