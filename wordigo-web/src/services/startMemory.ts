@@ -118,3 +118,14 @@ export function rememberSprint(userId: number | undefined, endsAt: number | null
 export function rememberPacks(userId: number | undefined, packs: PackSummary[]): void {
   update(userId, { packs });
 }
+
+/**
+ * How many of a themed run's words an account now knows, as the results of a
+ * run of it have just said: so its card is right the moment the start screen
+ * is next drawn. (A guest's card is counted from the lexicon on the device.)
+ */
+export function rememberPackKnown(userId: number | undefined, key: string, known: number): void {
+  const packs = read(userId).packs;
+  if (!Array.isArray(packs)) return;
+  update(userId, { packs: packs.map(pack => (pack.key === key ? { ...pack, known } : pack)) });
+}

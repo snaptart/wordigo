@@ -119,6 +119,31 @@ export function deviceMissedSenseIds(limit: number = 100): number[] {
   return readWords().filter(word => !word.ok).slice(0, limit).map(word => word.id);
 }
 
+/**
+ * What the device's lexicon says of some words (a themed run's): which it
+ * knows (the last answer was right) and which it has missed. A word in
+ * neither list has not been met. With no words given, the whole lexicon.
+ *
+ * The lexicon keeps the 1,500 words met most recently. A guest who has met
+ * more than that loses the oldest, and a theme whose words were among them
+ * counts those as not met again: the theme's card follows the lexicon.
+ */
+export function deviceWordStatuses(senseIds?: readonly number[]): { known: number[]; missed: number[] } {
+  const wanted = senseIds ? new Set(senseIds) : null;
+  const known: number[] = [];
+  const missed: number[] = [];
+  for (const word of readWords()) {
+    if (wanted && !wanted.has(word.id)) continue;
+    (word.ok ? known : missed).push(word.id);
+  }
+  return { known, missed };
+}
+
+/** How many of some words the device's lexicon has as known. */
+export function deviceKnownCount(senseIds: readonly number[]): number {
+  return deviceWordStatuses(senseIds).known.length;
+}
+
 /** How the guest has done at each band, for the vocabulary estimate. */
 export function deviceBandRecords(): BandRecord[] {
   const bands = read<Record<string, { a: number; r: number }>>(BANDS_KEY, {});

@@ -170,6 +170,21 @@ export interface CompleteGameResponse {
   placement?: { band: number };
   /** For a pack: which one */
   packKey?: string;
+  /** For a pack: its name and size, and where the player now stands in it */
+  pack?: PackResult;
+}
+
+/** A themed run's pack as its results name it. */
+export interface PackResult {
+  key: string;
+  /** The pack's name, set as a headword: "ways of walk·ing" */
+  headword: string;
+  /** Words in the pack */
+  words: number;
+  /** The pack's words, as sense ids: what a guest's device counts its lexicon against */
+  senseIds: number[];
+  /** For an account: how many of the words it knows now, this run included. A guest's device counts its own. */
+  known?: number;
 }
 
 /** A word the player got wrong, with what it means and what they took it for. */
@@ -281,7 +296,12 @@ export interface PackSummary {
   pos: string;
   definition: string;
   words: number;
+  /** Words asked in one run: one to a meaning, up to twenty */
   runLength: number;
+  /** The pack's words, as sense ids: what a guest's device counts its lexicon against */
+  senseIds?: number[];
+  /** For an account: how many of the words it knows (its last answer was right). A guest's device counts its own. */
+  known?: number;
   source?: string;
   licence?: string;
   premium: boolean;

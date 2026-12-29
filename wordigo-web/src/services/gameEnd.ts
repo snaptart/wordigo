@@ -6,7 +6,8 @@
  *   - A guest's bests and days played are kept on the device.
  *   - The end of the game is counted (which kind, and how it ended).
  *   - The start screen's note of the game is brought up to date (the run is
- *     over, the sprint has stopped, today's challenge is played).
+ *     over, the sprint has stopped, today's challenge is played, a themed
+ *     run's card has its new count).
  *
  * Returns whether to ask a guest if they would like to keep what they have
  * just done by signing up: only after a good run, never after practice.
@@ -16,7 +17,7 @@ import type { CompleteGameResponse } from '../types/index';
 import { markPlaced } from './placement';
 import { setGuestBand } from './settings';
 import { recordGame } from './progress';
-import { rememberDaily, rememberOpenRun, rememberSprint, utcToday } from './startMemory';
+import { rememberDaily, rememberOpenRun, rememberPackKnown, rememberSprint, utcToday } from './startMemory';
 import { track } from './analytics';
 
 /** A run worth keeping: a personal best that scored something, a big score, or a long streak. */
@@ -37,6 +38,9 @@ export function noteGameEnd(mode: string, results: CompleteGameResponse, userId?
   if (mode === 'endless') rememberOpenRun(userId, null);
   if (mode === 'sprint') rememberSprint(userId, null);
   if (mode === 'daily') rememberDaily(userId, { date: utcToday(), state: 'done', score: results.finalScore });
+  if (mode === 'pack' && userId && results.pack && typeof results.pack.known === 'number') {
+    rememberPackKnown(userId, results.pack.key, results.pack.known);
+  }
 
   track('game_end', mode);
   track('game_end_reason', results.reason);
