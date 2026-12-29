@@ -1,381 +1,72 @@
-.game-history-page {
-  width: 100%;
-  min-height: 100vh;
-  background-color: var(--color-bg-main);
-  display: flex;
-  flex-direction: column;
-}
+/* Game history: each game is a dictionary entry (see styles/page.css), and
+   opening one lists the words played as numbered sub-entries. */
 
-.game-history-main {
-  flex: 1;
-  overflow-y: auto;
-  background-color: var(--color-bg-secondary);
-}
-
-.game-history-main > * {
-  max-width: var(--container-max-width-lg);
-  margin: 0 auto;
-  padding: var(--spacing-8);
-}
-
-/* Component-specific overrides for loading states */
-.empty-state p {
-  color: var(--color-gray-500);
-  font-size: var(--font-size-base);
-}
-
-/* Games List */
-
-.games-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-4);
-}
-
-.game-card {
-  background: var(--color-bg-card);
-  border: var(--border-width-base) solid var(--color-border-light);
+/* The whole summary of a game is one button that opens its words */
+.history-game {
+  display: block;
+  width: calc(100% + 2 * var(--spacing-3));
+  margin: 0 calc(-1 * var(--spacing-3));
+  padding: var(--spacing-3);
+  text-align: left;
+  background: none;
+  border: none;
   border-radius: var(--radius-lg);
-  overflow: hidden;
-  transition: all var(--transition-fast);
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: box-shadow var(--transition-base), transform var(--transition-base);
 }
 
-.game-card:hover {
-  border-color: var(--color-border-medium);
+.history-game:hover {
+  transform: translateY(-2px);
   box-shadow: var(--shadow-lg);
 }
 
-.game-summary {
-  padding: var(--spacing-5);
-  cursor: pointer;
-  user-select: none;
+.history-game .entry-head {
+  display: block;
 }
 
-.game-summary-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: var(--spacing-4);
-}
-
-.game-info {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-2);
-  align-items: center;
-}
-
-.game-date {
-  font-family: var(--font-ui);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-gray-600);
-}
-
-.difficulty-badge {
-  font-family: var(--font-ui);
-  padding: var(--spacing-1) var(--spacing-3);
-  border-radius: var(--radius-lg);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-white);
-  text-transform: capitalize;
-}
-
-.status-badge {
-  font-family: var(--font-ui);
-  padding: var(--spacing-1) var(--spacing-3);
-  border-radius: var(--radius-lg);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  background-color: var(--color-border-light);
-  color: var(--color-gray-600);
-}
-
-.status-badge.completed {
-  background-color: var(--color-success-light);
-  color: var(--color-success-dark);
-}
-
-.status-badge.failed {
-  background-color: var(--color-error-light);
-  color: var(--color-error-darker);
-}
-
-.expand-icon {
-  font-size: var(--font-size-sm);
-  color: var(--color-border-dark);
-  transition: transform var(--transition-fast);
-}
-
-.game-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
-  gap: var(--spacing-4);
-}
-
-.stat {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-1);
-}
-
-.stat-label {
-  font-family: var(--font-ui);
-  font-size: var(--font-size-xs);
-  color: var(--color-gray-500);
-  font-weight: var(--font-weight-medium);
-}
-
-.stat-value {
-  font-family: var(--font-ui);
-  font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-text-dark);
-}
-
-/* Game Details */
-
-.game-details {
-  border-top: var(--border-width-base) solid var(--color-gray-100);
-  padding: var(--spacing-5);
-  background-color: var(--color-bg-secondary);
-  animation: expandDetails var(--transition-base);
-}
-
-@keyframes expandDetails {
-  from {
-    opacity: 0;
-    max-height: 0;
-  }
-  to {
-    opacity: 1;
-    max-height: 2000px;
-  }
-}
-
-.game-details h3 {
-  font-family: var(--font-ui);
-  margin: 0 0 var(--spacing-4) 0;
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-text-dark);
-}
-
-.words-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-3);
-}
-
-.word-entry {
-  background: var(--color-white);
-  border-radius: var(--radius-base);
-  padding: var(--spacing-4);
-  border-left: var(--border-width-extra-thick) solid var(--color-border-dark);
-}
-
-.word-entry.correct {
-  border-left-color: var(--color-success);
-}
-
-.word-entry.incorrect {
-  border-left-color: var(--color-error);
-}
-
-.word-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-3);
-  flex-wrap: wrap;
-  gap: var(--spacing-2);
-}
-
-.word-title {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.word-number {
-  font-family: var(--font-ui);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-gray-500);
-}
-
-.word-text {
+.history-toggle {
+  display: block;
+  margin-top: var(--spacing-2);
   font-family: var(--font-primary);
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-text-dark);
+  font-size: var(--font-size-base);
+  color: var(--color-text-secondary);
 }
 
-.result-icon {
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-bold);
-}
-
-.result-icon.correct {
-  color: var(--color-success);
-}
-
-.result-icon.incorrect {
-  color: var(--color-error);
-}
-
-.word-meta {
-  display: flex;
-  gap: var(--spacing-2);
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.strategy-badge {
-  font-family: var(--font-ui);
-  padding: var(--spacing-1) var(--spacing-2);
-  border-radius: var(--radius-base);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  background-color: var(--color-accent-blue-light);
-  color: var(--color-indigo);
-}
-
-.difficulty-band {
-  font-family: var(--font-ui);
-  padding: var(--spacing-1) var(--spacing-2);
-  border-radius: var(--radius-base);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  background-color: #fef3c7;
-  color: #92400e;
-}
-
-.word-definitions {
+/* The words of one game */
+.history-words {
+  list-style: none;
+  margin: var(--spacing-4) 0 0;
+  padding: 0 0 0 var(--spacing-2);
   display: flex;
   flex-direction: column;
+  gap: var(--spacing-5);
+}
+
+.history-word {
+  display: flex;
   gap: var(--spacing-3);
 }
 
-.correct-definition,
-.selected-definition,
-.wrong-definitions {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.history-word-number {
+  flex: 0 0 1.5em;
+  font-family: var(--font-secondary);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-tertiary);
+  line-height: 1.8;
 }
 
-.definition-label {
-  font-family: var(--font-ui);
-  font-size: var(--font-size-sm);
-  color: var(--color-gray-600);
+.history-word-body {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
-/* Game history specific: definition text in boxes */
-.game-history-definition {
-  font-family: var(--font-definitions);
-  font-size: var(--font-size-sm);
-  color: var(--color-text-dark);
-  line-height: var(--line-height-normal);
-  padding: var(--spacing-2) var(--spacing-3);
-  background-color: var(--color-gray-100);
-  border-radius: var(--radius-base);
+.history-word-meta {
+  display: inline;
+  margin: 0;
 }
 
-.game-history-definition.wrong {
-  background-color: var(--color-error-light);
-  color: var(--color-error-darker);
-}
-
-.wrong-definitions .game-history-definition {
-  margin-bottom: var(--spacing-1);
-}
-
-.wrong-definitions .game-history-definition:last-child {
-  margin-bottom: 0;
-}
-
-/* Pagination */
-
-.pagination {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: var(--spacing-4);
-  margin-top: var(--spacing-6);
-  padding-top: var(--spacing-6);
-  border-top: var(--border-width-thin) solid var(--color-border-light);
-}
-
-.pagination button {
-  font-family: var(--font-ui);
-  background-color: var(--color-primary);
-  color: var(--color-white);
-  border: var(--border-width-base) solid var(--color-primary);
-  padding: var(--button-padding-base);
-  border-radius: var(--radius-base);
-  cursor: pointer;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  transition: all var(--transition-base);
-}
-
-.pagination button:hover:not(:disabled) {
-  background-color: var(--color-primary-hover);
-  border-color: var(--color-primary-hover);
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-button-hover);
-}
-
-.pagination button:disabled {
-  background-color: var(--color-gray-400);
-  border-color: var(--color-gray-400);
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
-}
-
-.page-info {
-  font-family: var(--font-ui);
-  font-size: var(--font-size-sm);
-  color: var(--color-gray-500);
-  font-weight: var(--font-weight-medium);
-}
-
-/* Responsive */
-
-@media (max-width: 768px) {
-  .game-history-container {
-    width: 100%;
-    margin: 0;
-    border-radius: 0;
-    min-height: 100vh;
-  }
-
-  .game-history-header {
-    border-radius: 0;
-  }
-
-  .game-history-header,
-  .game-history-content {
-    padding: var(--spacing-4) var(--spacing-5);
-  }
-
-  .game-history-header h2 {
-    font-size: var(--font-size-xl);
-  }
-
-  .game-stats {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
-  .word-header {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .word-meta {
-    width: 100%;
-  }
+.history-also-offered {
+  color: var(--color-text-tertiary);
 }

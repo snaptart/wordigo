@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import './Login.css';
+import { logIn, errorMessage, type CurrentUser } from '../services/api';
+import './Auth.css';
 
 interface LoginProps {
-  onLoginSuccess: (user: any, accessToken: string) => void;
+  onLoginSuccess: (user: CurrentUser, accessToken: string) => void;
   onSwitchToSignUp: () => void;
+  /** Carry on without an account */
   onSkip?: () => void;
 }
 
@@ -19,125 +21,93 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess, onSwitchToSignUp, onSkip 
     setError(null);
 
     if (!email || !password) {
-      setError('Email and password are required');
+      setError('Enter your email and your password.');
       return;
     }
 
     setIsLoading(true);
 
     try {
-      const API_URL = import.meta.env.VITE_API_URL || '/api';
-      const response = await fetch(`${API_URL}/auth/login`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include', // Important for cookies
-        body: JSON.stringify({
-          email,
-          password,
-          rememberMe,
-        }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Login failed');
-      }
-
-      // Call success callback with user data and token
-      onLoginSuccess(data.data.user, data.data.accessToken);
-    } catch (err: any) {
-      setError(err.message || 'An error occurred during login');
+      const result = await logIn({ email, password, rememberMe });
+      onLoginSuccess(result.user, result.accessToken);
+    } catch (err) {
+      setError(errorMessage(err, "Couldn't log you in. Check your connection and try again."));
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="login-container">
-      <div className="login-card">
-        <h1 className="login-title">Welcome Back</h1>
-        <p className="login-subtitle">Log in to continue your word journey</p>
+    <div className="page">
+      <main className="page-main auth-main">
+        <section className="entry">
+          <h1 className="entry-head">
+            <span className="entry-word">log in</span>
+            <span className="entry-ipa">/ˈlɔɡ ˌɪn/</span>
+            <span className="entry-pos">verb</span>
+          </h1>
+          <span className="entry-def">: to pick up where you left off, with your score, your hints and your history</span>
 
-        {error && (
-          <div className="error-message">
-            {error}
-          </div>
-        )}
+          <form onSubmit={handleSubmit} noValidate>
+            <label className="field">
+              <span className="field-label">email</span>
+              <input
+                type="email"
+                className="text-field"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                disabled={isLoading}
+                autoComplete="email"
+                required
+              />
+            </label>
 
-        <form onSubmit={handleSubmit} className="login-form">
-          <div className="form-group">
-            <label htmlFor="email" className="form-label">Email</label>
-            <input
-              type="email"
-              id="email"
-              className="form-input"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              disabled={isLoading}
-              required
-            />
-          </div>
+            <label className="field">
+              <span className="field-label">password</span>
+              <input
+                type="password"
+                className="text-field"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                disabled={isLoading}
+                autoComplete="current-password"
+                required
+              />
+            </label>
 
-          <div className="form-group">
-            <label htmlFor="password" className="form-label">Password</label>
-            <input
-              type="password"
-              id="password"
-              className="form-input"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter your password"
-              disabled={isLoading}
-              required
-            />
-          </div>
-
-          <div className="form-checkbox-group">
-            <label className="checkbox-label">
+            <label className="auth-check">
               <input
                 type="checkbox"
                 checked={rememberMe}
                 onChange={(e) => setRememberMe(e.target.checked)}
                 disabled={isLoading}
               />
-              <span>Remember me for 90 days</span>
+              <span>keep me logged in on this device for 90 days</span>
             </label>
-          </div>
 
-          <button
-            type="submit"
-            className="login-button"
-            disabled={isLoading}
-          >
-            {isLoading ? 'Logging in...' : 'Log In'}
-          </button>
-        </form>
+            {error && <p className="page-status is-error" role="alert">{error}</p>}
 
-        <div className="login-footer">
-          <div>
-            Don't have an account?{' '}
-            <button
-              className="switch-link"
-              onClick={onSwitchToSignUp}
-              disabled={isLoading}
-            >
-              Sign Up
+            <div className="button-row">
+              <button type="submit" className="text-button is-primary" disabled={isLoading}>
+                {isLoading ? 'logging in…' : 'log in'}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <section className="entry">
+          <span className="entry-note">No account yet? It takes a minute, and it keeps your scores.</span>
+          <div className="button-row">
+            <button className="text-button" onClick={onSwitchToSignUp} disabled={isLoading}>
+              sign up
             </button>
+            {onSkip && (
+              <button className="text-button" onClick={onSkip} disabled={isLoading}>
+                keep playing as a guest
+              </button>
+            )}
           </div>
-          {onSkip && (
-            <button
-              className="skip-link"
-              onClick={onSkip}
-              disabled={isLoading}
-            >
-              Continue as Guest
-            </button>
-          )}
-        </div>
-      </div>
+        </section>
+      </main>
     </div>
   );
 };

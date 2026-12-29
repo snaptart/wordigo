@@ -1,13 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import './Settings.css';
+import React, { useState, useEffect, useRef } from 'react';
 import PageHeader from './PageHeader';
+import { getAvailableCategories, type Category } from '../services/api';
 import {
-  getUserPreferences,
-  updateUserPreferences,
-  getAvailableCategories,
-  type UserPreferences,
-  type Category
-} from '../services/api';
+  loadSettings,
+  saveSettings,
+  DEFAULT_SETTINGS,
+  type PlayerSettings,
+  type Difficulty,
+  type WordLength,
+} from '../services/settings';
+import { giveFeedback } from '../services/feedback';
 
 interface User {
   id: number;
@@ -17,283 +19,274 @@ interface User {
 }
 
 interface SettingsProps {
+  /** The logged-in player, or null for a guest (whose settings stay on this device) */
   user: User | null;
   onBack: () => void;
   onMenuClick: () => void;
 }
 
+const DIFFICULTY_OPTIONS: Array<{ value: Difficulty; label: string; definition: string }> = [
+  { value: 'adaptive', label: 'adaptive', definition: 'follows how you are doing: harder after a good run, easier after a bad one' },
+  { value: 'easy', label: 'easy', definition: 'the words most people know' },
+  { value: 'less_easy', label: 'less easy', definition: 'a step up' },
+  { value: 'medium', label: 'medium', definition: 'a fair test for a keen reader' },
+  { value: 'hard', label: 'hard', definition: 'uncommon words and finer distinctions' },
+  { value: 'hardest', label: 'hardest', definition: 'the rarest words, told apart from their nearest neighbours' },
+];
+
+const WORD_LENGTH_OPTIONS: Array<{ value: WordLength; label: string; definition: string }> = [
+  { value: 'all', label: 'any', definition: 'words of every length' },
+  { value: 'short', label: 'short', definition: 'up to 7 letters' },
+  { value: 'medium', label: 'medium', definition: 'up to 14 letters' },
+  { value: 'long', label: 'long', definition: 'everything, the very longest included' },
+];
+
+type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+
 const Settings: React.FC<SettingsProps> = ({ user, onBack, onMenuClick }) => {
+  const userId = user?.id;
+
+  const [settings, setSettings] = useState<PlayerSettings>(DEFAULT_SETTINGS);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<SaveState>('idle');
+  // Only the latest save may report its outcome
+  const saveCounter = useRef(0);
 
-  // Form state
-  const [defaultDifficulty, setDefaultDifficulty] = useState<UserPreferences['defaultDifficulty']>('adaptive');
-  const [wordLengthFilter, setWordLengthFilter] = useState<UserPreferences['wordLengthFilter']>('all');
-  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
-  const [soundEnabled, setSoundEnabled] = useState(true);
-  const [hapticFeedbackEnabled, setHapticFeedbackEnabled] = useState(true);
-
-  // Load preferences and categories on mount
   useEffect(() => {
-    if (user) {
-      loadPreferencesAndCategories();
-    }
-  }, [user]);
+    let cancelled = false;
 
-  const loadPreferencesAndCategories = async () => {
-    if (!user) return;
+    const load = async () => {
+      setIsLoading(true);
+      setLoadError(null);
 
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      const [prefsData, catsData] = await Promise.all([
-        getUserPreferences(user.id),
-        getAvailableCategories()
+      // The two loads are independent: a guest can still set difficulty and
+      // word length if the list of categories cannot be fetched
+      const [loadedSettings, loadedCategories] = await Promise.allSettled([
+        loadSettings(userId),
+        getAvailableCategories(),
       ]);
+      if (cancelled) return;
 
-      setCategories(catsData);
-
-      // Set form state from loaded preferences
-      setDefaultDifficulty(prefsData.defaultDifficulty);
-      setWordLengthFilter(prefsData.wordLengthFilter);
-      setSelectedCategories(prefsData.categoryPreferences || []);
-      setSoundEnabled(prefsData.soundEnabled);
-      setHapticFeedbackEnabled(prefsData.hapticFeedbackEnabled);
-    } catch (err: any) {
-      setError(err.message || 'Failed to load preferences');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleSavePreferences = async () => {
-    if (!user) return;
-
-    setIsSaving(true);
-    setError(null);
-    setSuccess(null);
-
-    try {
-      const updatedPreferences: Partial<UserPreferences> = {
-        defaultDifficulty,
-        wordLengthFilter,
-        allowObscureWords: true, // Always set to true, already accounted for in difficulty band
-        categoryPreferences: selectedCategories.length > 0 ? selectedCategories : null,
-        soundEnabled,
-        hapticFeedbackEnabled
-      };
-
-      await updateUserPreferences(user.id, updatedPreferences);
-      setSuccess('Settings saved successfully!');
-
-      // Auto-close success message after 2 seconds
-      setTimeout(() => setSuccess(null), 2000);
-    } catch (err: any) {
-      setError(err.message || 'Failed to save preferences');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleResetToDefaults = () => {
-    setDefaultDifficulty('adaptive');
-    setWordLengthFilter('all');
-    setSelectedCategories([]);
-    setSoundEnabled(true);
-    setHapticFeedbackEnabled(true);
-  };
-
-  const toggleCategory = (categoryName: string) => {
-    setSelectedCategories(prev => {
-      if (prev.includes(categoryName)) {
-        return prev.filter(c => c !== categoryName);
+      if (loadedSettings.status === 'fulfilled') {
+        setSettings(loadedSettings.value);
       } else {
-        return [...prev, categoryName];
+        setLoadError("Couldn't load your settings. Check your connection and try again.");
       }
+      if (loadedCategories.status === 'fulfilled') {
+        setCategories(loadedCategories.value);
+      }
+      setIsLoading(false);
+    };
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  /** Apply a change and save it straight away: there is no save button. */
+  const change = (changes: Partial<PlayerSettings>) => {
+    const next = { ...settings, ...changes };
+    setSettings(next);
+    setSaveState('saving');
+
+    const thisSave = ++saveCounter.current;
+    saveSettings(userId, next)
+      .then(() => {
+        if (thisSave === saveCounter.current) setSaveState('saved');
+      })
+      .catch(() => {
+        if (thisSave === saveCounter.current) setSaveState('error');
+      });
+  };
+
+  const toggleCategory = (key: string) => {
+    change({
+      categories: settings.categories.includes(key)
+        ? settings.categories.filter(existing => existing !== key)
+        : [...settings.categories, key],
     });
   };
 
-  if (!user) {
-    return null;
-  }
+  const statusText: Record<SaveState, string> = {
+    idle: user ? 'changes are saved to your account as you make them' : 'changes are saved on this device as you make them',
+    saving: 'saving…',
+    saved: user ? 'saved to your account' : 'saved on this device',
+    error: "couldn't save that change; check your connection and try again",
+  };
 
   return (
-    <div className="settings-page">
-      <PageHeader title="Settings" onBack={onBack} onMenuClick={onMenuClick} />
+    <div className="page">
+      <PageHeader title="set·tings" onBack={onBack} onMenuClick={onMenuClick} />
 
-      <main className="settings-main">
-        {error && (
-          <div className="message error-message">
-            {error}
-          </div>
-        )}
-
-        {success && (
-          <div className="message success-message">
-            {success}
-          </div>
-        )}
-
+      <main className="page-main">
         {isLoading ? (
-          <div className="settings-content">
-            <div className="loading-state">Loading preferences...</div>
-          </div>
+          <p className="page-empty">loading your settings…</p>
+        ) : loadError ? (
+          <p className="page-status is-error" role="alert">{loadError}</p>
         ) : (
-          <div className="settings-content">
-            {/* Difficulty Settings */}
-            <div className="settings-section">
-              <h2 className="section-title">Difficulty Settings</h2>
+          <>
+            <p
+              className={`page-status ${saveState === 'error' ? 'is-error' : saveState === 'saved' ? 'is-success' : ''}`}
+              role="status"
+              aria-live="polite"
+            >
+              {statusText[saveState]}
+            </p>
 
-              <div className="form-group">
-                <label className="form-label">Default Difficulty</label>
-                <div className="radio-group">
-                  {[
-                    { value: 'easy', label: 'Easy', desc: 'Easiest words' },
-                    { value: 'less_easy', label: 'Less Easy', desc: 'Slightly harder' },
-                    { value: 'medium', label: 'Medium', desc: 'Moderate challenge' },
-                    { value: 'hard', label: 'Hard', desc: 'Difficult words' },
-                    { value: 'hardest', label: 'Hardest', desc: 'Most challenging' },
-                    { value: 'adaptive', label: 'Adaptive', desc: 'Adjusts to your skill' }
-                  ].map(option => (
-                    <label key={option.value} className="radio-option">
+            <section className="entry" aria-labelledby="settings-difficulty">
+              <h2 className="entry-head" id="settings-difficulty">
+                <span className="entry-word">dif·fi·cul·ty</span>
+                <span className="entry-ipa">/ˈdɪfɪkəlti/</span>
+                <span className="entry-pos">noun</span>
+              </h2>
+              <span className="entry-def">: how hard the words in an endless run are</span>
+
+              <div className="sense-list" role="radiogroup" aria-labelledby="settings-difficulty">
+                {DIFFICULTY_OPTIONS.map((option, index) => {
+                  const selected = settings.defaultDifficulty === option.value;
+                  return (
+                    <label key={option.value} className={`sense ${selected ? 'is-selected' : ''}`}>
                       <input
                         type="radio"
                         name="difficulty"
                         value={option.value}
-                        checked={defaultDifficulty === option.value}
-                        onChange={(e) => setDefaultDifficulty(e.target.value as UserPreferences['defaultDifficulty'])}
+                        checked={selected}
+                        onChange={() => change({ defaultDifficulty: option.value })}
                       />
-                      <div className="radio-label">
-                        <span className="radio-label-main">{option.label}</span>
-                        <span className="radio-label-desc">{option.desc}</span>
-                      </div>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Word Length Filter</label>
-                <div className="radio-group-inline">
-                  {[
-                    { value: 'short', label: 'Short', desc: 'Up to 7 letters' },
-                    { value: 'medium', label: 'Medium', desc: 'Up to 14 letters' },
-                    { value: 'long', label: 'Long', desc: 'Up to 42 letters' },
-                    { value: 'all', label: 'All Lengths', desc: 'No filter' }
-                  ].map(option => (
-                    <label key={option.value} className="radio-option-inline">
-                      <input
-                        type="radio"
-                        name="wordLength"
-                        value={option.value}
-                        checked={wordLengthFilter === option.value}
-                        onChange={(e) => setWordLengthFilter(e.target.value as UserPreferences['wordLengthFilter'])}
-                      />
-                      <div className="radio-label">
-                        <span className="radio-label-main">{option.label}</span>
-                        <span className="radio-label-desc">{option.desc}</span>
-                      </div>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Category Preferences */}
-            <div className="settings-section">
-              <h2 className="section-title">Word Categories</h2>
-              <p className="section-description">
-                Select specific word categories to focus on. Leave empty to include all categories.
-              </p>
-
-              <div className="category-grid">
-                {categories.map(category => {
-                  const categoryKey = category.groupKey || category.name || '';
-                  return (
-                    <label key={category.id} className="category-chip">
-                      <input
-                        type="checkbox"
-                        checked={selectedCategories.includes(categoryKey)}
-                        onChange={() => toggleCategory(categoryKey)}
-                      />
-                      <span className="category-chip-label">
-                        {category.icon && <span className="category-icon">{category.icon}</span>}
-                        {category.displayName}
-                      </span>
+                      <span className="sense-mark" aria-hidden="true">{selected ? '✓' : index + 1}</span>
+                      <span className="sense-label">{option.label}</span>
+                      <span className="sense-def">: {option.definition}</span>
                     </label>
                   );
                 })}
               </div>
+            </section>
 
-              {selectedCategories.length > 0 && (
-                <button
-                  className="clear-categories-button"
-                  onClick={() => setSelectedCategories([])}
-                >
-                  Clear All Categories
-                </button>
+            <section className="entry" aria-labelledby="settings-length">
+              <h2 className="entry-head" id="settings-length">
+                <span className="entry-word">word length</span>
+                <span className="entry-pos">noun phrase</span>
+              </h2>
+              <span className="entry-def">: the longest word you want to be asked</span>
+
+              <div className="sense-list" role="radiogroup" aria-labelledby="settings-length">
+                {WORD_LENGTH_OPTIONS.map((option, index) => {
+                  const selected = settings.wordLengthFilter === option.value;
+                  return (
+                    <label key={option.value} className={`sense ${selected ? 'is-selected' : ''}`}>
+                      <input
+                        type="radio"
+                        name="wordLength"
+                        value={option.value}
+                        checked={selected}
+                        onChange={() => change({ wordLengthFilter: option.value })}
+                      />
+                      <span className="sense-mark" aria-hidden="true">{selected ? '✓' : index + 1}</span>
+                      <span className="sense-label">{option.label}</span>
+                      <span className="sense-def">: {option.definition}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="entry" aria-labelledby="settings-categories">
+              <h2 className="entry-head" id="settings-categories">
+                <span className="entry-word">word cat·e·go·ries</span>
+                <span className="entry-pos">plural noun</span>
+              </h2>
+              <span className="entry-def">
+                : the kinds of words, and names of people and places, you are asked.
+                With none ticked you get them all.
+              </span>
+
+              {categories.length === 0 ? (
+                <span className="entry-note">The list of categories could not be loaded just now.</span>
+              ) : (
+                <div className="sense-list sense-list-wrap" role="group" aria-labelledby="settings-categories">
+                  {categories.map(category => {
+                    const key = category.groupKey || category.name || '';
+                    const selected = settings.categories.includes(key);
+                    return (
+                      <label key={category.id} className={`sense ${selected ? 'is-selected' : ''}`}>
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={() => toggleCategory(key)}
+                        />
+                        <span className="sense-mark" aria-hidden="true">{selected ? '✓' : '·'}</span>
+                        <span className="sense-label">{category.displayName}</span>
+                      </label>
+                    );
+                  })}
+                </div>
               )}
-            </div>
 
-            {/* UI Preferences */}
-            <div className="settings-section">
-              <h2 className="section-title">Interface</h2>
+              {settings.categories.length > 0 && (
+                <div className="button-row">
+                  <button className="text-button" onClick={() => change({ categories: [] })}>
+                    untick all
+                  </button>
+                </div>
+              )}
+            </section>
 
-              <div className="form-group">
-                <label className="toggle-label">
+            <section className="entry" aria-labelledby="settings-feedback">
+              <h2 className="entry-head" id="settings-feedback">
+                <span className="entry-word">feed·back</span>
+                <span className="entry-ipa">/ˈfidˌbæk/</span>
+                <span className="entry-pos">noun</span>
+              </h2>
+              <span className="entry-def">: what you hear and feel when you answer</span>
+
+              <div className="sense-list" role="group" aria-labelledby="settings-feedback">
+                <label className={`sense ${settings.soundEnabled ? 'is-selected' : ''}`}>
                   <input
                     type="checkbox"
-                    className="toggle-checkbox"
-                    checked={soundEnabled}
-                    onChange={(e) => setSoundEnabled(e.target.checked)}
+                    checked={settings.soundEnabled}
+                    onChange={(event) => {
+                      change({ soundEnabled: event.target.checked });
+                      // Let the player hear what they have just switched on
+                      if (event.target.checked) giveFeedback('right');
+                    }}
                   />
-                  <span className="toggle-slider"></span>
-                  <span className="toggle-text">
-                    <span className="toggle-text-main">Sound Effects</span>
-                    <span className="toggle-text-desc">Play audio feedback during gameplay</span>
-                  </span>
+                  <span className="sense-mark" aria-hidden="true">{settings.soundEnabled ? '✓' : '·'}</span>
+                  <span className="sense-label">sound</span>
+                  <span className="sense-def">: a quiet tone for a right answer and another for a wrong one</span>
                 </label>
-              </div>
 
-              <div className="form-group">
-                <label className="toggle-label">
+                <label className={`sense ${settings.hapticsEnabled ? 'is-selected' : ''}`}>
                   <input
                     type="checkbox"
-                    className="toggle-checkbox"
-                    checked={hapticFeedbackEnabled}
-                    onChange={(e) => setHapticFeedbackEnabled(e.target.checked)}
+                    checked={settings.hapticsEnabled}
+                    onChange={(event) => {
+                      change({ hapticsEnabled: event.target.checked });
+                      if (event.target.checked) giveFeedback('right');
+                    }}
                   />
-                  <span className="toggle-slider"></span>
-                  <span className="toggle-text">
-                    <span className="toggle-text-main">Haptic Feedback</span>
-                    <span className="toggle-text-desc">Vibration feedback on mobile devices</span>
-                  </span>
+                  <span className="sense-mark" aria-hidden="true">{settings.hapticsEnabled ? '✓' : '·'}</span>
+                  <span className="sense-label">vibration</span>
+                  <span className="sense-def">: a short buzz on phones that support it</span>
                 </label>
               </div>
-            </div>
+            </section>
 
-            {/* Action Buttons */}
-            <div className="settings-actions">
-              <button
-                className="secondary-button"
-                onClick={handleResetToDefaults}
-                disabled={isSaving}
-              >
-                Reset to Defaults
-              </button>
-              <button
-                className="primary-button"
-                onClick={handleSavePreferences}
-                disabled={isSaving}
-              >
-                {isSaving ? 'Saving...' : 'Save Settings'}
-              </button>
-            </div>
-          </div>
+            <section className="entry">
+              <div className="button-row">
+                <button className="text-button" onClick={() => change(DEFAULT_SETTINGS)}>
+                  reset to defaults
+                </button>
+              </div>
+              {!user && (
+                <span className="entry-note">
+                  You are playing as a guest, so these settings live on this device only.
+                </span>
+              )}
+            </section>
+          </>
         )}
       </main>
     </div>

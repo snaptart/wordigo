@@ -99,7 +99,7 @@ const Menu: React.FC<MenuProps> = ({
             <div className="menu-guest-section">
               <div className="menu-guest-text">Playing as Guest</div>
               <button className="menu-guest-login" onClick={onLogin}>
-                Log In to Save Progress
+                Log in or sign up to save progress
               </button>
             </div>
           )}
@@ -118,7 +118,7 @@ const Menu: React.FC<MenuProps> = ({
               </button>
             )}
 
-            {user && onWordLookup && (
+            {onWordLookup && (
               <button className="menu-item" onClick={() => { onWordLookup(); onClose(); }}>
                 <span className="menu-item-text">word look·up</span>
               </button>

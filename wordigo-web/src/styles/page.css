@@ -1,0 +1,406 @@
+/* ============================================
+   THE DICTIONARY PAGE
+
+   Shared look for every page that is not the game itself (settings, history,
+   profile, word lookup, help, about): the same paper, the same headword /
+   pronunciation / part-of-speech / definition typography as the start screen
+   and the game, and plain lowercase text for controls.
+
+   A page is a column of entries. An entry has a headword line, an optional
+   bracketed note, a definition, and whatever the page needs beneath it.
+   ============================================ */
+
+.page {
+  min-height: 100vh;
+  background-color: var(--color-paper);
+  background-image: var(--paper-texture);
+  animation: pageFadeIn 0.3s ease-in;
+}
+
+@keyframes pageFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.page-main {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: var(--spacing-6) var(--spacing-5) var(--spacing-16);
+}
+
+/* ==================== ENTRIES ==================== */
+
+.entry {
+  padding: var(--spacing-6) 0;
+  border-bottom: var(--border-width-thin) solid var(--color-rule);
+}
+
+.entry:last-child {
+  border-bottom: none;
+}
+
+.entry-head {
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--font-weight-normal);
+  line-height: 1.6;
+}
+
+/* Headword: bold sans with the printed-ink look */
+.entry-word {
+  font-family: var(--font-secondary);
+  font-weight: var(--font-weight-bold);
+  font-size: var(--font-size-2xl);
+  color: var(--color-text-black);
+  margin-right: 0.5em;
+  filter: var(--ink-filter);
+  text-shadow: var(--ink-shadow);
+}
+
+/* A headword inside another entry (a word within a game, a sense within a setting) */
+.entry-word.entry-word-sub {
+  font-size: var(--font-size-lg);
+}
+
+.entry-ipa {
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-lg);
+  color: var(--color-text-secondary);
+  margin-right: 0.5em;
+}
+
+.entry-pos {
+  font-family: var(--font-definitions);
+  font-style: italic;
+  font-size: var(--font-size-lg);
+  color: var(--color-text-secondary);
+  margin-right: 0.5em;
+}
+
+/* [BRACKETED NOTE] under the headword line */
+.entry-meta {
+  display: block;
+  margin-top: 0.25em;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-tertiary);
+}
+
+.entry-def {
+  display: block;
+  margin-top: 0.5em;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+  line-height: 1.5;
+  color: var(--color-text-primary);
+}
+
+/* Quieter text: usage notes, examples, asides */
+.entry-note {
+  display: block;
+  margin-top: 0.35em;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-sm);
+  font-style: italic;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+
+.entry-note strong {
+  font-style: normal;
+  font-weight: var(--font-weight-bold);
+}
+
+.entry-body {
+  margin-top: var(--spacing-3);
+}
+
+/* ==================== NUMBERED SENSES (choices) ==================== */
+
+/* A list of choices set out like the numbered senses of a word. Each row is
+   a label wrapping a hidden radio button or checkbox. */
+.sense-list {
+  list-style: none;
+  margin: var(--spacing-3) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sense {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6em;
+  min-height: var(--tap-target);
+  padding: var(--spacing-3);
+  border-radius: var(--radius-base);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), box-shadow var(--transition-fast);
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+  line-height: 1.4;
+  color: var(--color-text-primary);
+}
+
+.sense:hover {
+  box-shadow: var(--shadow-md);
+}
+
+.sense input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.sense-mark {
+  flex: 0 0 1.25em;
+  font-family: var(--font-secondary);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-tertiary);
+}
+
+.sense-label {
+  font-family: var(--font-secondary);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-black);
+  white-space: nowrap;
+}
+
+.sense-def {
+  color: var(--color-text-secondary);
+}
+
+.sense.is-selected {
+  background-color: var(--color-selected-bg);
+}
+
+.sense.is-selected .sense-mark {
+  color: var(--color-text-black);
+}
+
+.sense:focus-within {
+  outline: var(--border-width-base) solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
+/* Choices that sit side by side and can each be on or off (word categories) */
+.sense-list.sense-list-wrap {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
+.sense-list-wrap .sense {
+  align-items: center;
+  padding: var(--spacing-2) var(--spacing-3);
+  border: var(--border-width-thin) solid var(--color-rule);
+}
+
+.sense-list-wrap .sense-mark {
+  flex-basis: 1em;
+}
+
+/* ==================== CONTROLS ==================== */
+
+/* Plain lowercase words, like "divulge" and "winnow" in the game */
+.text-button {
+  min-height: var(--tap-target);
+  padding: var(--spacing-2) var(--spacing-3);
+  font-family: var(--font-primary);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-normal);
+  color: var(--color-text-secondary);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-transform: lowercase;
+  transition: color var(--transition-fast);
+}
+
+.text-button:hover:not(:disabled) {
+  color: var(--color-text-primary);
+}
+
+.text-button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+/* The one that does the main thing on the page */
+.text-button.is-primary {
+  color: var(--color-text-black);
+  font-weight: var(--font-weight-bold);
+}
+
+.text-button.is-danger {
+  color: var(--color-wrong-text);
+}
+
+/* First in a row of buttons: line its text up with the entry's left edge */
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin-top: var(--spacing-3);
+  margin-left: calc(-1 * var(--spacing-3));
+}
+
+/* A field you write in: a ruled line on the paper, not a box */
+.field {
+  display: block;
+  margin-top: var(--spacing-4);
+}
+
+.field-label {
+  display: block;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-sm);
+  font-style: italic;
+  color: var(--color-text-secondary);
+}
+
+.text-field {
+  width: 100%;
+  min-height: var(--tap-target);
+  padding: var(--spacing-2) 0;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-lg);
+  color: var(--color-text-black);
+  background: transparent;
+  border: none;
+  border-bottom: var(--border-width-base) solid var(--color-border-medium);
+  border-radius: 0;
+  transition: border-color var(--transition-fast);
+}
+
+.text-field::placeholder {
+  color: var(--color-text-disabled);
+  font-style: italic;
+}
+
+.text-field:focus {
+  outline: none;
+  border-bottom-color: var(--color-border-focus);
+}
+
+.text-field:disabled {
+  color: var(--color-text-secondary);
+  border-bottom-style: dotted;
+}
+
+/* ==================== STATUS ==================== */
+
+/* "saved", "loading...", errors: a line of italic text, never a coloured box */
+.page-status {
+  min-height: 1.5em;
+  margin-top: var(--spacing-3);
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+  font-style: italic;
+  color: var(--color-text-secondary);
+}
+
+.page-status.is-error {
+  color: var(--color-wrong-text);
+}
+
+.page-status.is-success {
+  color: var(--color-right-text);
+}
+
+/* A page with nothing on it yet */
+.page-empty {
+  padding: var(--spacing-12) 0;
+  text-align: center;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-lg);
+  font-style: italic;
+  color: var(--color-text-secondary);
+}
+
+/* Previous / next */
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-4);
+  margin-top: var(--spacing-8);
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+  font-style: italic;
+  color: var(--color-text-secondary);
+}
+
+/* ✓ and ✗ beside a word */
+.mark-right,
+.mark-wrong {
+  font-family: var(--font-secondary);
+  font-weight: var(--font-weight-bold);
+  margin-right: 0.4em;
+}
+
+.mark-right {
+  color: var(--color-right-text);
+}
+
+.mark-wrong {
+  color: var(--color-wrong-text);
+}
+
+/* Running prose (help, about) */
+.prose {
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+  line-height: 1.6;
+  color: var(--color-text-primary);
+}
+
+.prose p {
+  margin-top: var(--spacing-3);
+}
+
+.prose a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.prose kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 0.35em;
+  font-family: var(--font-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  text-align: center;
+  border: var(--border-width-thin) solid var(--color-border-medium);
+  border-bottom-width: var(--border-width-base);
+  border-radius: var(--radius-sm);
+  background: var(--color-white);
+}
+
+@media (max-width: 768px) {
+  .page-main {
+    padding: var(--spacing-4) var(--spacing-4) var(--spacing-12);
+  }
+
+  .entry {
+    padding: var(--spacing-5) 0;
+  }
+
+  .entry-word {
+    font-size: var(--font-size-xl);
+  }
+
+  .entry-ipa,
+  .entry-pos {
+    font-size: var(--font-size-base);
+  }
+
+  .text-button {
+    font-size: var(--font-size-base);
+  }
+}

@@ -24,9 +24,13 @@
   font-size: var(--font-size-5xl);
   font-weight: var(--font-weight-bold);
   margin: 0;
-  font-family: var(--font-primary);
+  font-family: var(--font-secondary);
   letter-spacing: var(--letter-spacing-wider);
   color: var(--color-text-black);
+  white-space: nowrap;
+  /* Printed-ink look, as on the start screen title */
+  filter: var(--ink-filter);
+  text-shadow: var(--ink-shadow);
 }
 
 .header-right {
@@ -46,8 +50,8 @@
   transition: opacity var(--transition-fast);
   font-size: var(--font-size-2xl);
   color: var(--color-text-primary);
-  width: 40px;
-  height: 40px;
+  width: var(--tap-target);
+  height: var(--tap-target);
 }
 
 .back-button:hover {
@@ -69,8 +73,8 @@
   justify-content: center;
   gap: 5px;
   transition: opacity var(--transition-fast);
-  width: 40px;
-  height: 40px;
+  width: var(--tap-target);
+  height: var(--tap-target);
 }
 
 .menu-button:hover {
@@ -91,7 +95,7 @@
 /* Responsive Design */
 @media (max-width: 768px) {
   .page-title {
-    font-size: var(--font-size-4xl);
+    font-size: var(--font-size-2xl);
   }
 }
 

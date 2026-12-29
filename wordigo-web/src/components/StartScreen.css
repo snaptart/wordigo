@@ -43,6 +43,8 @@
   align-items: stretch;
   justify-content: center;
   gap: 5px;
+  width: var(--tap-target);
+  height: var(--tap-target);
   transition: opacity var(--transition-fast);
 }
 
@@ -55,8 +57,8 @@
 }
 
 .header-spacer {
-  width: 40px;
-  height: 40px;
+  width: var(--tap-target);
+  height: var(--tap-target);
 }
 
 /* Hamburger Menu */

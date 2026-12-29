@@ -137,7 +137,22 @@ const LandingPage: React.FC<LandingPageProps> = ({ onStart }) => {
                 disabled={showFeedback}
               >
                 <div className="definition-content">
-                  <span className="definition-text">: {definition}</span>
+                  <span className="definition-text">
+                    {/* Right and wrong are marked with a symbol, not colour alone */}
+                    {showCorrect && (
+                      <span className="answer-mark">
+                        <span aria-hidden="true">✓</span>
+                        <span className="visually-hidden">Correct: </span>
+                      </span>
+                    )}
+                    {showIncorrect && (
+                      <span className="answer-mark">
+                        <span aria-hidden="true">✗</span>
+                        <span className="visually-hidden">Incorrect: </span>
+                      </span>
+                    )}
+                    : {definition}
+                  </span>
                 </div>
               </button>
             );

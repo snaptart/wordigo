@@ -3,6 +3,7 @@ import './App.css';
 import type { CompleteGameResponse } from './types/index';
 import { useAuth } from './hooks/useAuth';
 import type { GameMode } from './hooks/useGameEngine';
+import { hasSeenLanding, markLandingSeen } from './services/firstUse';
 
 // Components
 import LandingPage from './components/LandingPage';
@@ -13,13 +14,16 @@ import Menu from './components/Menu';
 import Settings from './components/Settings';
 import GameHistory from './components/GameHistory';
 import WordLookup from './components/WordLookup';
+import Help from './components/Help';
+import About from './components/About';
 import DifficultySelection from './components/DifficultySelection';
 import GameResults from './components/GameResults';
-import GameOver from './components/GameOver';
 import StartScreen from './components/StartScreen';
 import GameScreen from './components/GameScreen';
 
-type GameState = 'start' | 'difficulty-selection' | 'playing' | 'game-over' | 'results' | 'history' | 'profile' | 'settings' | 'word-lookup';
+type GameState =
+  | 'start' | 'difficulty-selection' | 'playing' | 'results'
+  | 'history' | 'profile' | 'settings' | 'word-lookup' | 'help' | 'about';
 
 function App() {
   // Use auth hook
@@ -29,7 +33,8 @@ function App() {
   const [gameState, setGameState] = useState<GameState>('start');
   const [gameMode, setGameMode] = useState<GameMode>(null);
   const [showMenu, setShowMenu] = useState(false);
-  const [showLanding, setShowLanding] = useState(true);
+  // The landing page greets a device once; after that the app opens on the start screen
+  const [showLanding, setShowLanding] = useState(() => !hasSeenLanding());
 
   // Game results
   const [gameResults, setGameResults] = useState<CompleteGameResponse | null>(null);
@@ -39,14 +44,13 @@ function App() {
   useEffect(() => {
     // Push initial state
     if (!window.history.state) {
-      window.history.replaceState({ gameState: 'start', showLanding }, '', window.location.href);
+      window.history.replaceState({ gameState: 'start' }, '', window.location.href);
     }
 
     // Handle browser back/forward buttons
     const handlePopState = (event: PopStateEvent) => {
       if (event.state) {
         setGameState(event.state.gameState || 'start');
-        setShowLanding(event.state.showLanding || false);
         setShowMenu(false); // Close menu on navigation
       }
     };
@@ -58,7 +62,7 @@ function App() {
   // Update browser history when game state changes
   const updateGameState = (newState: GameState) => {
     setGameState(newState);
-    window.history.pushState({ gameState: newState, showLanding: false }, '', window.location.href);
+    window.history.pushState({ gameState: newState }, '', window.location.href);
   };
 
   // Handle mode selection from start screen
@@ -105,22 +109,23 @@ function App() {
     resetGame();
   };
 
+  const goBack = () => window.history.back();
+
   // Render different states
 
-  // Show landing page first if user hasn't seen it yet
+  // First visit on this device: the landing page
   if (showLanding) {
-    return <LandingPage onStart={() => {
-      setShowLanding(false);
-      window.history.pushState({ gameState: 'start', showLanding: false }, '', window.location.href);
-      // Continue as a guest after the landing page - unless the player is
-      // already logged in, in which case they stay logged in
-      if (!auth.isAuthenticated) {
-        auth.handleContinueAsGuest();
-      }
-    }} />;
+    return (
+      <LandingPage
+        onStart={() => {
+          markLandingSeen();
+          setShowLanding(false);
+        }}
+      />
+    );
   }
 
-  // Show auth screens if not authenticated or guest
+  // The player asked to log in or sign up
   if (auth.authState === 'login') {
     return (
       <Login
@@ -136,35 +141,28 @@ function App() {
       <SignUp
         onSignUpSuccess={auth.handleSignUpSuccess}
         onSwitchToLogin={auth.switchToLogin}
+        onSkip={auth.handleContinueAsGuest}
       />
     );
   }
 
-  // User is authenticated or guest - show game
-  if (gameState === 'start') {
-    return (
-      <div className="app">
-        <StartScreen
-          onSelectMode={handleSelectMode}
-          onMenuClick={handleMenuClick}
-        />
-
-        {/* Global Menu Overlay */}
-        <Menu
-          isOpen={showMenu}
-          onClose={() => setShowMenu(false)}
-          user={auth.user}
-          isGuest={auth.isGuest}
-          onProfile={() => updateGameState('profile')}
-          onSettings={() => updateGameState('settings')}
-          onHistory={() => updateGameState('history')}
-          onWordLookup={() => updateGameState('word-lookup')}
-          onLogout={handleLogout}
-          onLogin={auth.switchToLogin}
-        />
-      </div>
-    );
-  }
+  // The menu is the same on every page that has one
+  const menu = (
+    <Menu
+      isOpen={showMenu}
+      onClose={() => setShowMenu(false)}
+      user={auth.user}
+      isGuest={auth.isGuest}
+      onProfile={() => updateGameState('profile')}
+      onSettings={() => updateGameState('settings')}
+      onHistory={() => updateGameState('history')}
+      onWordLookup={() => updateGameState('word-lookup')}
+      onHelp={() => updateGameState('help')}
+      onAbout={() => updateGameState('about')}
+      onLogout={handleLogout}
+      onLogin={auth.switchToLogin}
+    />
+  );
 
   if (gameState === 'difficulty-selection') {
     return (
@@ -184,21 +182,7 @@ function App() {
         useTimer={timerEnabled}
         onGameComplete={handleGameComplete}
         onExit={resetGame}
-        onProfile={() => updateGameState('profile')}
-        onSettings={() => updateGameState('settings')}
-        onHistory={() => updateGameState('history')}
-        onWordLookup={() => updateGameState('word-lookup')}
-        onLogout={handleLogout}
-        onLogin={auth.switchToLogin}
       />
-    );
-  }
-
-  if (gameState === 'game-over') {
-    return (
-      <div className="app">
-        <GameOver onRestart={resetGame} />
-      </div>
     );
   }
 
@@ -214,118 +198,72 @@ function App() {
     );
   }
 
-  if (gameState === 'history') {
+  if (gameState === 'history' && auth.user) {
     return (
-      <div className="app">
-        <GameHistory
-          onBack={() => window.history.back()}
-          onMenuClick={handleMenuClick}
-          userId={auth.user?.id}
-        />
-
-        {/* Global Menu Overlay */}
-        <Menu
-          isOpen={showMenu}
-          onClose={() => setShowMenu(false)}
-          user={auth.user}
-          isGuest={auth.isGuest}
-          onProfile={() => updateGameState('profile')}
-          onSettings={() => updateGameState('settings')}
-          onHistory={() => updateGameState('history')}
-          onWordLookup={() => updateGameState('word-lookup')}
-          onLogout={handleLogout}
-          onLogin={auth.switchToLogin}
-        />
-      </div>
+      <>
+        <GameHistory onBack={goBack} onMenuClick={handleMenuClick} userId={auth.user.id} />
+        {menu}
+      </>
     );
   }
 
   if (gameState === 'word-lookup') {
     return (
-      <div className="app">
-        <WordLookup
-          onBack={() => window.history.back()}
-          onMenuClick={handleMenuClick}
-        />
-
-        {/* Global Menu Overlay */}
-        <Menu
-          isOpen={showMenu}
-          onClose={() => setShowMenu(false)}
-          user={auth.user}
-          isGuest={auth.isGuest}
-          onProfile={() => updateGameState('profile')}
-          onSettings={() => updateGameState('settings')}
-          onHistory={() => updateGameState('history')}
-          onWordLookup={() => updateGameState('word-lookup')}
-          onLogout={handleLogout}
-          onLogin={auth.switchToLogin}
-        />
-      </div>
+      <>
+        <WordLookup onBack={goBack} onMenuClick={handleMenuClick} />
+        {menu}
+      </>
     );
   }
 
-  if (gameState === 'profile') {
+  if (gameState === 'profile' && auth.user) {
     return (
-      <div className="app">
+      <>
         <Profile
           user={auth.user}
-          onBack={() => window.history.back()}
+          onBack={goBack}
           onMenuClick={handleMenuClick}
           onLogout={handleLogout}
           onUpdateProfile={auth.handleUpdateProfile}
         />
-
-        {/* Global Menu Overlay */}
-        <Menu
-          isOpen={showMenu}
-          onClose={() => setShowMenu(false)}
-          user={auth.user}
-          isGuest={auth.isGuest}
-          onProfile={() => updateGameState('profile')}
-          onSettings={() => updateGameState('settings')}
-          onHistory={() => updateGameState('history')}
-          onWordLookup={() => updateGameState('word-lookup')}
-          onLogout={handleLogout}
-          onLogin={auth.switchToLogin}
-        />
-      </div>
+        {menu}
+      </>
     );
   }
 
   if (gameState === 'settings') {
     return (
-      <div className="app">
-        <Settings
-          user={auth.user}
-          onBack={() => window.history.back()}
-          onMenuClick={handleMenuClick}
-        />
-
-        {/* Global Menu Overlay */}
-        <Menu
-          isOpen={showMenu}
-          onClose={() => setShowMenu(false)}
-          user={auth.user}
-          isGuest={auth.isGuest}
-          onProfile={() => updateGameState('profile')}
-          onSettings={() => updateGameState('settings')}
-          onHistory={() => updateGameState('history')}
-          onWordLookup={() => updateGameState('word-lookup')}
-          onLogout={handleLogout}
-          onLogin={auth.switchToLogin}
-        />
-      </div>
+      <>
+        <Settings user={auth.user} onBack={goBack} onMenuClick={handleMenuClick} />
+        {menu}
+      </>
     );
   }
 
-  // Fallback to start screen
+  if (gameState === 'help') {
+    return (
+      <>
+        <Help onBack={goBack} onMenuClick={handleMenuClick} />
+        {menu}
+      </>
+    );
+  }
+
+  if (gameState === 'about') {
+    return (
+      <>
+        <About onBack={goBack} onMenuClick={handleMenuClick} />
+        {menu}
+      </>
+    );
+  }
+
+  // The start screen, and the fallback for any state that no longer applies
+  // (a page that needs an account after logging out, results with no game)
   return (
     <div className="app">
-      <StartScreen
-        onSelectMode={handleSelectMode}
-        onMenuClick={handleMenuClick}
-      />
+      <StartScreen onSelectMode={handleSelectMode} onMenuClick={handleMenuClick} />
+      {menu}
     </div>
   );
 }

@@ -13,7 +13,14 @@
 import { Prisma } from '@prisma/client';
 import prisma from '../utils/prisma';
 import { GameWord, getRandomWord, getPosName } from './wordService';
-import { resolveWordSelection, getRandomWordForSelection, WORD_LENGTH_THRESHOLDS } from './wordSelectionService';
+import {
+  resolveWordSelection,
+  resolveDeviceSelection,
+  getRandomWordForSelection,
+  WORD_LENGTH_THRESHOLDS,
+  ResolvedWordSelection,
+  DeviceSettings,
+} from './wordSelectionService';
 import { getBankQuestions, ServedQuestion } from './questionBankService';
 import { saveAdaptiveBand, getUserPreferences } from './userPreferencesService';
 import { loadOptionDetails, OptionDetail } from './optionDetailService';
@@ -124,8 +131,12 @@ export async function getGameHistory(
 }
 
 /**
- * Get detailed game history with individual games and word-level data
- * Optimized for game history page display
+ * A player's finished games, newest first, each with the words played in the
+ * order they were played: the word, its definition, the wrong definitions
+ * that were offered with it, and what the player picked.
+ *
+ * Three queries however many games and words are on the page: the games,
+ * their history rows, and every sense those rows mention.
  */
 export async function getDetailedGameHistory(
   userId: number,
@@ -137,139 +148,114 @@ export async function getDetailedGameHistory(
   // Only finished games that were actually played
   const where = { userID: userId, gameStatus: { in: ['completed', 'failed'] } };
 
-  // Get games with pagination
-  const games = await prisma.wordigo_games.findMany({
-    where,
-    skip,
-    take: limit,
-    orderBy: { createdAt: 'desc' },
+  const [games, totalGames] = await Promise.all([
+    prisma.wordigo_games.findMany({
+      where,
+      skip,
+      take: limit,
+      orderBy: { createdAt: 'desc' },
+    }),
+    prisma.wordigo_games.count({ where }),
+  ]);
+
+  const rows = games.length === 0 ? [] : await prisma.wordigo_history.findMany({
+    where: { wordigoGameID: { in: games.map(game => game.id) }, senseidSelected: { not: null } },
+    // The order the words were issued in, which is the order they were played
+    orderBy: { wordigoHistoryID: 'asc' },
   });
 
-  // Get total count for pagination
-  const totalGames = await prisma.wordigo_games.count({ where });
+  const wrongIdsOf = (row: (typeof rows)[number]): number[] =>
+    Array.isArray(row.wrongSenseIds) ? (row.wrongSenseIds as number[]) : [row.senseidFalse];
 
-  // For each game, get all word history entries with full details
-  const gamesWithHistory = await Promise.all(
-    games.map(async (game) => {
-      const wordHistory = await prisma.wordigo_history.findMany({
-        where: { wordigoGameID: game.id, senseidSelected: { not: null } },
-        orderBy: { defOrder: 'asc' },
-        include: {
-          correctSense: {
-            include: {
-              words: true,
-              synsets: true,
-              wordigo_difficulty_calculated: {
-                select: {
-                  difficulty_band: true,
-                  overall_difficulty_score: true,
-                }
-              }
-            },
-          },
-          selectedSense: {
-            include: {
-              words: true,
-              synsets: true,
-            },
-          },
-        },
+  const senseIds = new Set<number>();
+  for (const row of rows) {
+    senseIds.add(row.senseid);
+    if (row.senseidSelected !== null) senseIds.add(row.senseidSelected);
+    for (const wrongId of wrongIdsOf(row)) senseIds.add(wrongId);
+  }
+
+  const senses = senseIds.size === 0 ? [] : await prisma.senses.findMany({
+    where: { senseid: { in: Array.from(senseIds) } },
+    include: {
+      words: true,
+      synsets: true,
+      casedwords: true,
+      wordigo_difficulty_calculated: {
+        select: { difficulty_band: true, overall_difficulty_score: true },
+      },
+    },
+  });
+  const senseById = new Map(senses.map(sense => [sense.senseid, sense]));
+
+  const describe = (senseId: number) => {
+    const sense = senseById.get(senseId);
+    return {
+      senseid: senseId,
+      word: sense ? displayWord(sense) : 'Unknown',
+      definition: sense?.synsets.definition ?? 'Unknown',
+      difficultyBand: sense?.wordigo_difficulty_calculated?.difficulty_band ?? null,
+      difficultyScore: sense?.wordigo_difficulty_calculated?.overall_difficulty_score ?? null,
+    };
+  };
+
+  const gamesWithHistory = games.map(game => {
+    const words = rows
+      .filter(row => row.wordigoGameID === game.id)
+      .map(row => {
+        const correctWord = describe(row.senseid);
+        const wrongDefinitions = wrongIdsOf(row).map(describe);
+
+        // Whether the wrong answers were about as hard as the word itself
+        let selectionStrategy = 'unknown';
+        const wrongBands = wrongDefinitions
+          .map(wrong => wrong.difficultyBand)
+          .filter((band): band is number => band !== null && band !== undefined);
+        if (correctWord.difficultyBand !== null && wrongBands.length > 0) {
+          const averageWrongBand = wrongBands.reduce((sum, band) => sum + band, 0) / wrongBands.length;
+          selectionStrategy = Math.abs(correctWord.difficultyBand - averageWrongBand) <= 1
+            ? 'difficulty_matched'
+            : 'random';
+        }
+
+        return {
+          historyId: row.wordigoHistoryID,
+          defOrder: row.defOrder,
+          // The band the word was scored at, when the game recorded one
+          correctWord: { ...correctWord, difficultyBand: row.band ?? correctWord.difficultyBand },
+          wrongDefinitions,
+          userSelection: row.senseidSelected !== null
+            ? { senseid: row.senseidSelected, word: describe(row.senseidSelected).word, definition: describe(row.senseidSelected).definition }
+            : null,
+          isCorrect: row.wordigoResult === CORRECT_RESULT,
+          selectionStrategy,
+          pointsEarned: row.points_earned,
+          timeToAnswer: row.wordigoTas,
+          createdAt: row.createTs,
+        };
       });
 
-      // For each word history, get the wrong definitions based on wrongSenseIds
-      const wordsWithDetails = await Promise.all(
-        wordHistory.map(async (word) => {
-          const wrongSenseIds = word.wrongSenseIds as number[] || [];
+    const correctCount = words.filter(word => word.isCorrect).length;
+    const accuracy = words.length > 0 ? (correctCount / words.length) * 100 : 0;
 
-          // Fetch all wrong senses with their words and definitions
-          const wrongSenses = await prisma.senses.findMany({
-            where: {
-              senseid: { in: wrongSenseIds }
-            },
-            include: {
-              words: true,
-              synsets: true,
-              wordigo_difficulty_calculated: {
-                select: {
-                  difficulty_band: true,
-                  overall_difficulty_score: true,
-                }
-              }
-            }
-          });
-
-          // Determine selection strategy based on what data is available
-          let selectionStrategy = 'unknown';
-          if (word.correctSense?.wordigo_difficulty_calculated) {
-            const correctBand = word.correctSense.wordigo_difficulty_calculated.difficulty_band;
-            const wrongBands = wrongSenses
-              .map(s => s.wordigo_difficulty_calculated?.difficulty_band)
-              .filter(b => b !== null && b !== undefined);
-
-            if (wrongBands.length > 0) {
-              const avgWrongBand = wrongBands.reduce((sum, b) => sum + (b || 0), 0) / wrongBands.length;
-              if (Math.abs((correctBand || 0) - avgWrongBand) <= 1) {
-                selectionStrategy = 'difficulty_matched';
-              } else {
-                selectionStrategy = 'random';
-              }
-            }
-          }
-
-          return {
-            historyId: word.wordigoHistoryID,
-            defOrder: word.defOrder,
-            correctWord: {
-              senseid: word.correctSense.senseid,
-              word: word.correctSense.words.lemma,
-              definition: word.correctSense.synsets.definition,
-              difficultyBand: word.correctSense.wordigo_difficulty_calculated?.difficulty_band,
-              difficultyScore: word.correctSense.wordigo_difficulty_calculated?.overall_difficulty_score,
-            },
-            wrongDefinitions: wrongSenses.map(sense => ({
-              senseid: sense.senseid,
-              word: sense.words.lemma,
-              definition: sense.synsets.definition,
-              difficultyBand: sense.wordigo_difficulty_calculated?.difficulty_band,
-              difficultyScore: sense.wordigo_difficulty_calculated?.overall_difficulty_score,
-            })),
-            userSelection: word.senseidSelected ? {
-              senseid: word.senseidSelected,
-              word: word.selectedSense?.words.lemma || 'Unknown',
-              definition: word.selectedSense?.synsets.definition || 'Unknown',
-            } : null,
-            isCorrect: word.wordigoResult === CORRECT_RESULT,
-            selectionStrategy,
-            timeToAnswer: word.wordigoTas,
-            createdAt: word.createTs,
-          };
-        })
-      );
-
-      // Calculate accuracy for this game
-      const correctCount = wordsWithDetails.filter(w => w.isCorrect).length;
-      const totalAttempts = wordsWithDetails.length;
-      const accuracy = totalAttempts > 0 ? (correctCount / totalAttempts) * 100 : 0;
-
-      return {
-        gameId: game.id,
-        difficulty: game.difficulty,
-        totalWords: game.totalWords,
-        wordsCompleted: game.wordsCompleted,
-        correctWords: game.correctWords,
-        finalScore: game.finalScore || 0,
-        timeLimit: game.timeLimit,
-        timeRemaining: game.timeRemaining || 0,
-        timerEnabled: game.timerEnabled,
-        gameStatus: game.gameStatus,
-        failReason: game.failReason,
-        createdAt: game.createdAt,
-        completedAt: game.completedAt,
-        accuracy: Math.round(accuracy * 10) / 10,
-        words: wordsWithDetails,
-      };
-    })
-  );
+    return {
+      gameId: game.id,
+      difficulty: game.difficulty,
+      totalWords: game.totalWords,
+      wordsCompleted: game.wordsCompleted,
+      correctWords: game.correctWords,
+      finalScore: game.finalScore || 0,
+      timeLimit: game.timeLimit,
+      timeRemaining: game.timeRemaining || 0,
+      timerEnabled: game.timerEnabled,
+      gameStatus: game.gameStatus,
+      failReason: game.failReason,
+      bestStreak: game.best_streak,
+      createdAt: game.createdAt,
+      completedAt: game.completedAt,
+      accuracy: Math.round(accuracy * 10) / 10,
+      words,
+    };
+  });
 
   return {
     games: gamesWithHistory,
@@ -425,16 +411,18 @@ function storedDisplayOrder(record: IssuedOptions): number[] {
  */
 async function generateWords(
   count: number,
-  userId: number | null,
+  player: { userId: number | null; deviceSelection?: ResolvedWordSelection | null },
   band: number,
   excludeSenseIds: Iterable<number> = []
 ): Promise<PlayableWord[]> {
-  // Logged-in players get their saved Word Categories and word length; resolve
-  // them once for the whole batch. The band is the game's, which for an
-  // adaptive game may have moved since the preferences were saved.
-  const selection = userId
-    ? { ...(await resolveWordSelection({ userId })), difficultyBand: band }
-    : null;
+  // Word Categories and word length: an account's are saved on the server and
+  // resolved once for the whole batch; a guest's came from their device when
+  // the game started and are kept on the game. The band is the game's, which
+  // for an adaptive game may have moved since the preferences were saved.
+  const filters = player.userId
+    ? await resolveWordSelection({ userId: player.userId })
+    : player.deviceSelection ?? null;
+  const selection = filters ? { ...filters, difficultyBand: band } : null;
 
   const words: PlayableWord[] = [];
   const used = new Set<number>(excludeSenseIds);
@@ -537,6 +525,10 @@ interface StartGameParams {
   userId?: number;
   sessionId: string;
   timerEnabled?: boolean;
+  /** A guest's Word Categories and word length, from their device. Ignored for accounts. */
+  deviceSettings?: DeviceSettings;
+  /** Where a guest's adaptive difficulty had got to, from their device. Ignored for accounts. */
+  startBand?: unknown;
 }
 
 interface StartGameResult {
@@ -563,18 +555,20 @@ const ADAPTIVE_START_BAND = 1;
  * The band a game starts at, and whether it adapts.
  *
  * A fixed difficulty is its preset's band. Adaptive starts where the player's
- * last adaptive game left off.
+ * last adaptive game left off: an account's band is saved on the server, a
+ * guest's on their device (`deviceBand`).
  */
 async function resolveGameDifficulty(
   userId: number | null,
-  presetBand: number | null
+  presetBand: number | null,
+  deviceBand?: unknown
 ): Promise<{ band: number; adaptive: boolean }> {
   if (presetBand !== null) {
     return { band: clampBand(presetBand), adaptive: false };
   }
 
   if (!userId) {
-    return { band: DEFAULT_BAND, adaptive: true };
+    return { band: clampBand(typeof deviceBand === 'number' ? deviceBand : DEFAULT_BAND), adaptive: true };
   }
 
   try {
@@ -619,7 +613,17 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
     }
   }
 
-  const { band, adaptive } = await resolveGameDifficulty(userId, preset.difficultyBand);
+  const [{ band, adaptive }, deviceSelection] = await Promise.all([
+    resolveGameDifficulty(userId, preset.difficultyBand, params.startBand),
+    // A guest's Word Categories and word length. Never fails the game: bad
+    // settings just mean no filter.
+    userId
+      ? Promise.resolve(null)
+      : resolveDeviceSelection(params.deviceSettings).catch(error => {
+          console.error('Error reading device settings, starting without filters:', error);
+          return null;
+        }),
+  ]);
 
   // Create the game record and build its questions at the same time
   const [game, words] = await Promise.all([
@@ -638,10 +642,11 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
         hints_remaining: userId ? MAX_HINTS : 0,
         band,
         adaptive,
+        selection: deviceSelection ? (deviceSelection as unknown as Prisma.InputJsonValue) : undefined,
       },
     }),
     // Don't let a word failure reject before the game row exists; handle it below
-    generateWords(START_BATCH_SIZE, userId, band).catch((error: unknown) => error as Error),
+    generateWords(START_BATCH_SIZE, { userId, deviceSelection }, band).catch((error: unknown) => error as Error),
   ]);
 
   if (words instanceof Error) {
@@ -1319,7 +1324,10 @@ export async function fetchNextBatch(
 
   const words = await generateWords(
     batchSize,
-    game.userID,
+    {
+      userId: game.userID,
+      deviceSelection: game.selection as unknown as ResolvedWordSelection | null,
+    },
     clampBand(band),
     usedHistory.map(h => h.senseid)
   );
