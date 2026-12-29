@@ -1,6 +1,6 @@
 # de·find·able
 
-A dictionary game: you are shown a word and four definitions, and pick the right one. Three wrong answers end the run. There are three ways to play: an endless run with no clock, a sprint against the clock, and a daily challenge that is the same for everyone. Live at https://defindable.vercel.app.
+A dictionary game: you are shown a word and four definitions, and pick the right one. Three wrong answers end the run. There are three ways to play: an endless run with no clock, a sprint against the clock, and a daily challenge that is the same for everyone. Live at https://defindable.app.
 
 The repository is still called `wordigo`, the project's working name, and that name survives in table names and local-storage keys.
 
