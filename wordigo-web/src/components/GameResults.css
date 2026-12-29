@@ -22,22 +22,10 @@
   letter-spacing: var(--letter-spacing-wider);
 }
 
-.game-mode-badge {
-  display: inline-block;
-  margin-bottom: var(--spacing-4);
-  padding: var(--spacing-2) var(--spacing-4);
-  background: var(--color-yellow);
-  border-radius: var(--radius-2xl);
-  box-shadow: var(--shadow-sm);
-}
-
-.badge-text {
-  font-family: var(--font-primary);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-black);
-  text-transform: uppercase;
-  letter-spacing: var(--letter-spacing-wider);
+/* The daily result to share: set like the missed words, left-aligned */
+.results-share {
+  margin-bottom: var(--spacing-6);
+  text-align: left;
 }
 
 .final-score {

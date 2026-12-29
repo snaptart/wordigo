@@ -4,12 +4,13 @@
  * Opening a game means carrying on the player's open run if they have one,
  * and otherwise starting a new one with their settings. That takes a few
  * requests, so the start screen begins it ahead of the click: as soon as the
- * pointer reaches a mode's card (or it gets keyboard focus, or a finger lands
- * on it), the game is fetched in the background, and the game screen picks up
- * whatever has arrived instead of asking again.
+ * pointer reaches the endless card (or it gets keyboard focus, or a finger
+ * lands on it), the game is fetched in the background, and the game screen
+ * picks up whatever has arrived instead of asking again.
  *
  * Nothing is fetched merely by looking at the start screen, so visitors who
- * never play leave no games behind.
+ * never play leave no games behind. Timed games are never fetched ahead:
+ * their clock starts on the server the moment they are created.
  */
 
 import {
@@ -21,9 +22,18 @@ import {
 import { loadSettings, getGuestBand, DEFAULT_SETTINGS } from './settings';
 import type { PreloadedWord } from '../types/index';
 
+/** What the player chose for a new game, where the mode has choices (a sprint). */
+export interface GameOptions {
+  /** Difficulty for this game; the player's own setting if not given */
+  difficulty?: string;
+  /** How long a sprint lasts, in seconds */
+  durationSeconds?: number;
+}
+
 /** A game ready to be played, whether it was just started or is being carried on. */
 export interface OpenedGame {
   gameId: number;
+  mode: string;
   adaptive: boolean;
   /** The words waiting to be asked, in order */
   words: PreloadedWord[];
@@ -34,6 +44,11 @@ export interface OpenedGame {
   sessionScore: number;
   streak: number;
   hintsRemaining: number;
+  /**
+   * When the clock runs out, as a time on this device's clock (milliseconds),
+   * or null for a game with no clock. For display: the server decides.
+   */
+  deadline: number | null;
 }
 
 /** Words asked for each time the queue runs low. */
@@ -43,10 +58,25 @@ export const BATCH_SIZE = 10;
 const PREPARED_LIFETIME_MS = 5 * 60 * 1000;
 
 /**
+ * The server's deadline as a moment on this device's clock. The two clocks
+ * need not agree: what is carried over is how long was left when the server
+ * replied.
+ */
+export function localDeadline(endsAt?: string | null, serverNow?: string): number | null {
+  if (!endsAt) return null;
+
+  const end = Date.parse(endsAt);
+  const server = serverNow ? Date.parse(serverNow) : NaN;
+  if (Number.isNaN(end)) return null;
+
+  return Number.isNaN(server) ? end : Date.now() + (end - server);
+}
+
+/**
  * Carry on the player's open run in a mode, or start a new one.
  * `userId` is the logged-in player's id, or undefined for a guest.
  */
-export async function openGame(mode: string, userId?: number): Promise<OpenedGame> {
+export async function openGame(mode: string, userId?: number, options: GameOptions = {}): Promise<OpenedGame> {
   // The player's settings: an account's from the server, a guest's from this
   // device. Loaded alongside the check for an open run; they also decide the
   // sounds, so they are loaded even when a run is being carried on.
@@ -64,6 +94,7 @@ export async function openGame(mode: string, userId?: number): Promise<OpenedGam
 
     return {
       gameId: open.gameId,
+      mode,
       adaptive: open.adaptive,
       words,
       strikes: open.strikes,
@@ -72,25 +103,30 @@ export async function openGame(mode: string, userId?: number): Promise<OpenedGam
       sessionScore: open.sessionScore,
       streak: open.streak,
       hintsRemaining: open.hintsRemaining,
+      deadline: localDeadline(open.endsAt, open.serverNow),
     };
   }
 
   // The server works out who is playing from the login token. An account's
   // Word Categories and word length are already on the server; a guest's are
-  // sent along from the device.
-  const started = await startGame(
-    mode,
-    settings.defaultDifficulty,
-    userId
-      ? {}
-      : {
-          settings: { categories: settings.categories, wordLengthFilter: settings.wordLengthFilter },
-          startBand: getGuestBand(),
-        }
-  );
+  // sent along from the device. The daily challenge takes none of it: it is
+  // the same game for everyone.
+  const started = mode === 'daily'
+    ? await startGame('daily')
+    : await startGame(mode, {
+        difficulty: options.difficulty ?? settings.defaultDifficulty,
+        durationSeconds: options.durationSeconds,
+        ...(userId
+          ? {}
+          : {
+              settings: { categories: settings.categories, wordLengthFilter: settings.wordLengthFilter },
+              startBand: getGuestBand(),
+            }),
+      });
 
   return {
     gameId: started.gameId,
+    mode,
     adaptive: started.adaptive ?? false,
     words: started.words,
     strikes: 0,
@@ -99,6 +135,7 @@ export async function openGame(mode: string, userId?: number): Promise<OpenedGam
     sessionScore: 0,
     streak: 0,
     hintsRemaining: started.hintsRemaining ?? 0,
+    deadline: localDeadline(started.endsAt, started.serverNow),
   };
 }
 
@@ -119,10 +156,12 @@ function matches(candidate: Prepared | null, mode: string, userId?: number): can
 }
 
 /**
- * Begin fetching a game before the player has asked for it. Safe to call as
- * often as the pointer moves: one fetch is kept per mode and player.
+ * Begin fetching an endless game before the player has asked for it. Safe to
+ * call as often as the pointer moves: one fetch is kept per player.
  */
 export function prepareGame(mode: string, userId?: number): void {
+  // A timed game's clock starts when it is created: never ahead of the player
+  if (mode !== 'endless') return;
   if (matches(prepared, mode, userId)) return;
 
   const game = openGame(mode, userId);
@@ -139,16 +178,15 @@ export function prepareGame(mode: string, userId?: number): void {
  * The game to play: the one fetched ahead of the click if there is one, a
  * fresh fetch otherwise. A prepared game is handed over once.
  */
-export function takeGame(mode: string, userId?: number): Promise<OpenedGame> {
+export function takeGame(mode: string, userId?: number, options: GameOptions = {}): Promise<OpenedGame> {
   if (matches(prepared, mode, userId)) {
     const ready = prepared.game;
     prepared = null;
     // If the early fetch failed after all, try once more now
-    return ready.catch(() => openGame(mode, userId));
+    return ready.catch(() => openGame(mode, userId, options));
   }
 
-  prepared = null;
-  return openGame(mode, userId);
+  return openGame(mode, userId, options);
 }
 
 /**
@@ -166,7 +204,7 @@ export async function discardUntouchedRun(mode: string): Promise<void> {
 
     const open = await getCurrentGame(mode);
     if (open && open.wordsCompleted === 0) {
-      await completeGame({ gameId: open.gameId, timeRemaining: 0, reason: 'quit' });
+      await completeGame({ gameId: open.gameId, reason: 'quit' });
     }
   } catch {
     // Not being able to tidy up is harmless: the server stops offering an

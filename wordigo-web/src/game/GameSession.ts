@@ -7,8 +7,12 @@ export interface AnswerResult {
   selectedIndex: number;          // Position of the answer the server has on record
   strikes: number;
   correctCount: number;
-  /** This answer ended the run (the third strike) */
+  /** This answer ended the run */
   runOver: boolean;
+  /** Why: the third strike, the clock, or the last word of a fixed list (the daily challenge) */
+  endedBy?: 'strikes' | 'timeout' | 'completed';
+  /** The answer arrived after time was up and was not counted */
+  expired?: boolean;
   gameResults?: CompleteGameResponse;
   pointsEarned: number;           // Points earned for this word
   hintsRemaining: number;         // Updated hint count
@@ -75,9 +79,9 @@ export class GameSession {
 
     let gameResults: CompleteGameResponse | undefined;
     if (result.gameOver) {
-      // The server closes the game itself on the last strike and sends the
-      // results with the answer; only ask again if they did not arrive
-      gameResults = result.gameResults ?? await completeGame({ gameId: this.id, timeRemaining: 0, reason: 'strikes' });
+      // The server closes the game itself (last strike, time up, last word)
+      // and sends the results with the answer; only ask again if they did not arrive
+      gameResults = result.gameResults ?? await completeGame({ gameId: this.id, reason: 'quit' });
       this.finalResults = gameResults;
       this.finished = true;
     }
@@ -89,6 +93,8 @@ export class GameSession {
       strikes: this.strikeCount,
       correctCount: this.correct,
       runOver: result.gameOver,
+      endedBy: result.gameOver ? (result.reason ?? 'strikes') : undefined,
+      expired: result.expired ?? false,
       gameResults,
       pointsEarned: result.pointsEarned,
       hintsRemaining: result.hintsRemaining,
@@ -105,7 +111,7 @@ export class GameSession {
       return this.finalResults;
     }
 
-    const results = await completeGame({ gameId: this.id, timeRemaining: 0, reason });
+    const results = await completeGame({ gameId: this.id, reason });
     this.finalResults = results;
     this.finished = true;
     return results;

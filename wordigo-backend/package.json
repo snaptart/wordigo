@@ -18,6 +18,7 @@
     "check:hints": "ts-node --transpile-only scripts/checks/hintRules.ts",
     "check:categories": "ts-node --transpile-only scripts/checks/categoryRules.ts",
     "check:reset": "ts-node --transpile-only scripts/checks/resetRules.ts",
+    "check:timed": "ts-node --transpile-only scripts/checks/timedRules.ts",
     "test": "node --require ts-node/register/transpile-only --test \"src/**/*.test.ts\"",
     "migrate:mysql": "ts-node scripts/migrateFromMySQL.ts",
     "compute:difficulty": "ts-node scripts/computeDifficulty.ts",

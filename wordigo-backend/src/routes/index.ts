@@ -9,6 +9,7 @@ import * as categoryController from '../controllers/categoryController';
 import * as authController from '../controllers/authController';
 import * as wordLookupController from '../controllers/wordLookupController';
 import * as passwordResetController from '../controllers/passwordResetController';
+import * as dailyController from '../controllers/dailyController';
 import { requireAuth, optionalAuth } from '../middleware/auth';
 
 const router = Router();
@@ -47,6 +48,11 @@ router.post('/game/winnow', optionalAuth, gameController.winnow);
 router.post('/game/divulge', optionalAuth, gameController.divulge);
 router.post('/game/complete', optionalAuth, gameController.complete);
 router.post('/game/fetch-next-batch', optionalAuth, gameController.getNextBatch);
+
+// The daily challenge: where the caller stands with today's, and a day's
+// leaderboard. The game itself is played through the game routes (mode 'daily').
+router.get('/daily', optionalAuth, dailyController.status);
+router.get('/daily/leaderboard', optionalAuth, dailyController.leaderboard);
 
 // User preferences routes
 router.get('/preferences/categories', userPreferencesController.getCategories);

@@ -1,6 +1,6 @@
 # de·find·able
 
-A dictionary game: you are shown a word and four definitions, and pick the right one. Three wrong answers end the run. Live at https://defindable.vercel.app.
+A dictionary game: you are shown a word and four definitions, and pick the right one. Three wrong answers end the run. There are three ways to play: an endless run with no clock, a sprint against the clock, and a daily challenge that is the same for everyone. Live at https://defindable.vercel.app.
 
 The repository is still called `wordigo`, the project's working name, and that name survives in table names and local-storage keys.
 
@@ -24,6 +24,8 @@ There is no Redis, no WebSocket server and no Next.js; older documents in this r
 - **Scoring** is the same for guests and accounts: word band × (10 + streak bonus), a quarter off per winnow hint, nothing for a divulged word (`src/game/scoring.ts`).
 - **Word Categories** in Settings are the only thing that decides which kinds of words, and names of people and places, a player is asked. Accounts save them on the server; guests keep them on their device.
 - **Runs can be resumed.** A run stays open until it ends, so a refresh or the back button loses nothing (`GET /api/game/current`).
+- **The server keeps the clock.** A sprint (1, 2 or 5 minutes, at a difficulty the player picks) and the daily challenge record when they started and when they must end, and an answer that arrives after that is refused. The browser has one countdown, for display only (`src/game/clock.ts`, `wordigo-web/src/hooks/useCountdown.ts`).
+- **The daily challenge** is one two-minute game per UTC day: the same 40 words in the same order for everyone, easy first, with no hints and one attempt per account (or per device for a guest). The day's words are chosen on the server from the date and a secret the first time anyone asks, then stored in `daily_challenges`. Guests can play; only accounts appear on the day's leaderboard. The result can be shared as a row of squares that names no words (`src/game/daily.ts`, `src/services/dailyService.ts`).
 
 ## Running it locally
 
@@ -75,11 +77,12 @@ After changing `prisma/schema.prisma` by hand to match, run `npx prisma generate
 ```bash
 cd wordigo-backend
 npx tsc --noEmit                 # type-check
-npm test                         # unit tests: scoring, strikes, adaptive difficulty, syllables, the question bank
+npm test                         # unit tests: scoring, strikes, adaptive difficulty, the clock, syllables, the question bank
 npm run check:guest              # plays guest games over HTTP against a running API
 npm run check:hints -- <account> # hints and adaptive difficulty, as a test account
 npm run check:categories         # Word Categories and the question bank (read-only)
 npm run check:reset -- <account> # password reset, as a test account
+npm run check:timed -- <account> # sprint and the daily challenge: the clock, one attempt a day, the leaderboard
 
 cd wordigo-web
 npm run build                    # type-check and build
@@ -96,7 +99,7 @@ These are built but stay switched off, and hidden in the app, until their enviro
 | --- | --- |
 | Password reset by email (sent through [Resend](https://resend.com)) | `RESEND_API_KEY`, `EMAIL_FROM`, and `APP_URL` for the link |
 
-`wordigo-backend/.env.example` describes every variable.
+`wordigo-backend/.env.example` describes every variable. One optional setting is not a feature switch: `DAILY_SECRET` is the secret the daily challenge's words are chosen with. If it is not set, `JWT_SECRET` is used, which is fine; set it only if you want to be able to change the login secret without changing the pattern of daily words.
 
 ## Where things are
 
@@ -106,7 +109,7 @@ wordigo-backend/
   src/routes/index.ts            every endpoint
   src/controllers/               request handling
   src/services/                  game, question bank, accounts, word lookup
-  src/game/                      the rules: scoring, strikes, adaptive difficulty (pure, unit-tested)
+  src/game/                      the rules: scoring, strikes, adaptive difficulty, the clock, the daily challenge (pure, unit-tested)
   src/questionBank/              curation rules and question generation (pure, unit-tested)
   scripts/generateQuestions.ts   builds the question bank
   scripts/checks/                the rule checks
@@ -116,6 +119,7 @@ wordigo-web/
   src/App.tsx                    the routes
   src/components/                pages and game screen
   src/hooks/useGame.ts           the state of a run
+  src/hooks/useCountdown.ts      the one timer, for display
   src/services/                  API client, settings, sound
   src/styles/                    tokens (variables.css) and the shared page look (page.css)
 difficulty_rules.md              how wrong answers are chosen at each difficulty

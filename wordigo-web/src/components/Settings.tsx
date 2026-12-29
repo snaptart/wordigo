@@ -134,7 +134,7 @@ const Settings: React.FC = () => {
                 <span className="entry-ipa">/ˈdɪfɪkəlti/</span>
                 <span className="entry-pos">noun</span>
               </h2>
-              <span className="entry-def">: how hard the words in an endless run are</span>
+              <span className="entry-def">: how hard the words are in an endless run, and in a sprint unless you pick another there</span>
 
               <div className="sense-list" role="radiogroup" aria-labelledby="settings-difficulty">
                 {DIFFICULTY_OPTIONS.map((option, index) => {

@@ -134,11 +134,6 @@
   box-shadow: var(--shadow-md);
 }
 
-.game-mode-card.game-mode-disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
 /* Dictionary-style mode content */
 .mode-content {
   display: flex;
@@ -206,20 +201,13 @@
   line-height: 1.5;
 }
 
-/* A mode that is not ready yet says so */
-.mode-soon,
+/* Where the player stands with a mode: a run left open, today's challenge played */
 .mode-resume {
   display: block;
   margin-top: 0.5em;
   font-family: var(--font-definitions);
-  font-size: var(--font-size-sm);
-  font-style: italic;
-  color: var(--color-text-secondary);
-}
-
-/* A run left open: the card carries it on */
-.mode-resume {
   font-size: var(--font-size-base);
+  font-style: italic;
   color: var(--color-text-black);
 }
 
@@ -257,11 +245,6 @@
 .daily-challenge:active:not(:disabled) {
   transform: translateY(-2px);
   box-shadow: var(--shadow-md);
-}
-
-.daily-challenge.daily-challenge-disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
 }
 
 .daily-title {

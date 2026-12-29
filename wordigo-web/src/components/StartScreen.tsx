@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useMenu } from '../hooks/useMenu';
 import { useAuth } from '../hooks/useAuth';
 import { prepareGame } from '../services/gameStart';
-import { getCurrentGame } from '../services/api';
-import type { ResumableGame } from '../types/index';
+import { getCurrentGame, getDailyStatus } from '../services/api';
+import type { ResumableGame, DailyStatus } from '../types/index';
 import './StartScreen.css';
 
 const StartScreen: React.FC = () => {
@@ -14,6 +14,9 @@ const StartScreen: React.FC = () => {
 
   // A run left open by a refresh or the back button can be carried on
   const [openRun, setOpenRun] = useState<ResumableGame | null>(null);
+  // Where the player stands with today's challenge, and whether a sprint is running
+  const [daily, setDaily] = useState<DailyStatus | null>(null);
+  const [sprintRunning, setSprintRunning] = useState(false);
 
   // Asking for it also wakes the server and the database while the player is
   // still reading the screen, so the game itself starts without that wait
@@ -25,6 +28,19 @@ const StartScreen: React.FC = () => {
         if (!cancelled) setOpenRun(game && game.wordsCompleted > 0 ? game : null);
       })
       .catch(() => undefined); // The card simply starts a new run
+
+    getDailyStatus()
+      .then(status => {
+        if (!cancelled) setDaily(status);
+      })
+      .catch(() => undefined); // The card still leads to the daily page
+
+    getCurrentGame('sprint')
+      .then(game => {
+        if (!cancelled) setSprintRunning(!!game);
+      })
+      .catch(() => undefined);
+
     return () => {
       cancelled = true;
     };
@@ -50,14 +66,22 @@ const StartScreen: React.FC = () => {
       </header>
 
       <main className="start-screen-content">
-        <button className="daily-challenge daily-challenge-disabled" disabled>
+        <button className="daily-challenge" onClick={() => navigate('/daily')}>
           <div className="mode-content dictionary-style">
             <span className="mode-word">dai·ly chal·lenge</span>
             <span className="mode-pronunciation">/ ˈdeɪli ˈtʃælɪndʒ /</span>
             <span className="mode-pos">noun phrase</span>
             <span className="mode-metadata">[MODE - Timed; DURATION - 2 minutes, COMPETITION - The entire planet]</span>
             <span className="mode-definition">: a unique game refreshed every day; compete with players worldwide for the best score</span>
-            <span className="mode-soon">coming soon</span>
+            {daily && (
+              <span className="mode-resume">
+                {daily.state === 'done'
+                  ? `played today: ${daily.result?.score ?? 0} pts. See the leaderboard →`
+                  : daily.state === 'playing'
+                    ? 'your game is running. Carry on →'
+                    : "today's challenge is waiting →"}
+              </span>
+            )}
           </div>
         </button>
 
@@ -83,14 +107,14 @@ const StartScreen: React.FC = () => {
             </div>
           </button>
 
-          <button className="game-mode-card game-mode-disabled" disabled>
+          <button className="game-mode-card" onClick={() => navigate('/sprint')}>
             <div className="mode-content dictionary-style">
               <span className="mode-word">sprint</span>
               <span className="mode-pronunciation">/ sprɪnt /</span>
               <span className="mode-pos">noun</span>
-              <span className="mode-metadata">[MODE - Timed; DURATION - Player choice; DIFFICULTY - Player choice, Adaptive]</span>
+              <span className="mode-metadata">[MODE - Timed; DURATION - 1, 2 or 5 minutes; DIFFICULTY - Player choice, Adaptive]</span>
               <span className="mode-definition">: race against the clock; three strikes and you're out</span>
-              <span className="mode-soon">coming soon</span>
+              {sprintRunning && <span className="mode-resume">a sprint is running. Carry on →</span>}
             </div>
           </button>
         </div>

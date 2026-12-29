@@ -145,6 +145,71 @@ export async function getBankQuestions(request: BankQuestionRequest): Promise<Se
   }
 }
 
+/** A question whose wrong answers and layout were fixed in advance (the daily challenge). */
+export interface FixedQuestion {
+  senseId: number;
+  wrongSenseIds: number[];
+  defOrder: number;
+  band: number;
+}
+
+/**
+ * Serve questions exactly as specified: these wrong answers, in this layout.
+ * Used for the daily challenge, where every player must get the same question.
+ *
+ * An option the bank no longer holds (it was rebuilt since the questions were
+ * chosen) is read from the dictionary instead, so a stored question can
+ * always be served.
+ */
+export async function serveFixedQuestions(specs: FixedQuestion[]): Promise<ServedQuestion[]> {
+  const senseIds = Array.from(new Set(specs.flatMap(spec => [spec.senseId, ...spec.wrongSenseIds])));
+  const options = await fetchOptions(senseIds);
+
+  const missing = senseIds.filter(senseId => !options.has(senseId));
+  if (missing.length > 0) {
+    const senses = await prisma.senses.findMany({
+      where: { senseid: { in: missing } },
+      include: { words: true, synsets: true, casedwords: true },
+    });
+    for (const sense of senses) {
+      const word = sense.casedwordid && sense.casedwordid > 0 && sense.casedwords?.cased
+        ? sense.casedwords.cased
+        : sense.words.lemma;
+      options.set(sense.senseid, {
+        senseid: sense.senseid,
+        synsetid: sense.synsetid,
+        word,
+        definition: sense.synsets.definition,
+        pos: sense.synsets.pos,
+        difficulty_band: null,
+        overall_difficulty_score: null,
+        word_in_definition: null,
+        simpleCategory: null,
+      });
+    }
+  }
+
+  return specs.map(spec => {
+    const correct = options.get(spec.senseId);
+    const wrong = spec.wrongSenseIds.map(senseId => options.get(senseId));
+    if (!correct || wrong.some(option => !option)) {
+      throw new Error('A stored question refers to a word that is no longer in the dictionary');
+    }
+
+    return {
+      correctWord: { ...withoutDefinition(correct), strategy: 'correct', goodDefinition: correct.definition },
+      wrongWords: wrong.map(option => ({
+        ...withoutDefinition(option!),
+        strategy: 'fixed',
+        badDefinition: option!.definition,
+      })),
+      timer: correct.definition.length < 40 ? 15 : correct.definition.length < 80 ? 30 : 45,
+      defOrder: spec.defOrder,
+      band: spec.band,
+    };
+  });
+}
+
 /** A banked option, plus the rule that chose it as a wrong answer (when known). */
 export type BankOptionDetail = BankOption & { strategy?: string };
 

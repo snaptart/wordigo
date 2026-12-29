@@ -1,15 +1,19 @@
 import type { CompleteGameResponse } from '../types';
+import ShareResult from './ShareResult';
 import './GameResults.css';
 
 interface GameResultsProps {
   results: CompleteGameResponse;
-  /** Start another run in the same mode */
-  onPlayAgain: () => void;
+  /** Which kind of game it was */
+  mode?: string;
+  /** Start another run in the same mode. Not given for the daily challenge: one go a day. */
+  onPlayAgain?: () => void;
   /** The player is about to ask for another run: a chance to start fetching it */
   onPlayAgainIntent?: () => void;
+  /** For the daily challenge: go to the day's leaderboard */
+  onLeaderboard?: () => void;
   /** Go back to the start screen */
   onDone: () => void;
-  timerEnabled?: boolean;
 }
 
 const TITLES: Record<CompleteGameResponse['reason'], string> = {
@@ -19,7 +23,13 @@ const TITLES: Record<CompleteGameResponse['reason'], string> = {
   completed: 'Game Complete!',
 };
 
-function GameResults({ results, onPlayAgain, onPlayAgainIntent, onDone, timerEnabled = true }: GameResultsProps) {
+/** What the page is called, by how the game ended. The daily challenge ends on time or on its last word. */
+function titleOf(results: CompleteGameResponse, mode?: string): string {
+  if (mode === 'daily' && results.reason !== 'strikes') return "Today's Challenge";
+  return TITLES[results.reason] ?? TITLES.completed;
+}
+
+function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderboard, onDone }: GameResultsProps) {
   // Accuracy is out of the words the player actually answered, not the words
   // that happened to be loaded for the game
   const answered = results.wordsCompleted;
@@ -31,13 +41,7 @@ function GameResults({ results, onPlayAgain, onPlayAgainIntent, onDone, timerEna
   return (
     <div className="game-results">
       <div className="results-container">
-        <h1 className="results-title">{TITLES[results.reason] ?? TITLES.completed}</h1>
-
-        {!timerEnabled && (
-          <div className="game-mode-badge">
-            <span className="badge-text">Untimed Mode</span>
-          </div>
-        )}
+        <h1 className="results-title">{titleOf(results, mode)}</h1>
 
         <div className="final-score">
           <div className="score-label">Final Score</div>
@@ -70,6 +74,17 @@ function GameResults({ results, onPlayAgain, onPlayAgainIntent, onDone, timerEna
             </>
           )}
 
+          {results.daily?.rank !== undefined && (
+            <>
+              <div className="breakdown-divider"></div>
+
+              <div className="breakdown-item">
+                <div className="breakdown-label">Place Today</div>
+                <div className="breakdown-value">{results.daily.rank}</div>
+              </div>
+            </>
+          )}
+
           {results.totalPointsAllTime !== undefined && (
             <>
               <div className="breakdown-divider"></div>
@@ -81,6 +96,12 @@ function GameResults({ results, onPlayAgain, onPlayAgainIntent, onDone, timerEna
             </>
           )}
         </div>
+
+        {results.daily && (
+          <section className="results-share" aria-label="Share your result">
+            <ShareResult text={results.daily.shareText} />
+          </section>
+        )}
 
         {missedWords.length > 0 && (
           <section className="missed-words" aria-labelledby="missed-words-title">
@@ -106,15 +127,23 @@ function GameResults({ results, onPlayAgain, onPlayAgainIntent, onDone, timerEna
           </section>
         )}
 
-        <button
-          className="play-again-button"
-          onClick={onPlayAgain}
-          onPointerEnter={onPlayAgainIntent}
-          onPointerDown={onPlayAgainIntent}
-          onFocus={onPlayAgainIntent}
-        >
-          Play Again
-        </button>
+        {onPlayAgain && (
+          <button
+            className="play-again-button"
+            onClick={onPlayAgain}
+            onPointerEnter={onPlayAgainIntent}
+            onPointerDown={onPlayAgainIntent}
+            onFocus={onPlayAgainIntent}
+          >
+            Play Again
+          </button>
+        )}
+
+        {onLeaderboard && (
+          <button className="play-again-button" onClick={onLeaderboard}>
+            Today's Leaderboard
+          </button>
+        )}
 
         <button className="text-button results-done" onClick={onDone}>
           back to the start
