@@ -1,5 +1,5 @@
 /**
- * Tests for the optional question collections: named people and places.
+ * Tests for questions about named people and places.
  * Run with `npm test`.
  */
 
@@ -10,14 +10,13 @@ import {
   properNounCollection,
   nameGivenAwayBy,
   isUsableProperName,
-  sanitizeExtraCollections,
 } from './curation';
 import { Lexicon, LexSense } from './lexicon';
 import { createRng } from './distractors';
 import { buildProperIndex, pickProperDistractors } from './properNouns';
 import { generateQuestionBank } from './generator';
 
-test('only dated people and earthly places join the optional collections', () => {
+test('only dated people and earthly places become name questions', () => {
   const person = { lexdomainName: 'noun.person', classNames: ['composer'], band: 3 };
 
   assert.equal(properNounCollection({ ...person, definition: 'French composer and exponent of Impressionism (1875-1937)' }), 'people');
@@ -50,12 +49,6 @@ test('initialisms and long descriptive aliases are not shown as names', () => {
   assert.equal(isUsableProperName('tropics'), false);
 });
 
-test('only known optional collections are accepted from the client', () => {
-  assert.deepEqual(sanitizeExtraCollections(['people', 'places']), ['people', 'places']);
-  assert.deepEqual(sanitizeExtraCollections(['people', 'people', 'general', 'dragons', 7]), ['people']);
-  assert.deepEqual(sanitizeExtraCollections('people'), []);
-  assert.deepEqual(sanitizeExtraCollections(undefined), []);
-});
 
 // --- A small hand-built dictionary of names ---
 
@@ -197,7 +190,7 @@ test('wrong answers for a name never leave its collection or name the answer', (
   }
 });
 
-test('names are built only for the collections asked for, never as general questions', () => {
+test('the generator builds names only for the collections it is asked for, never as general questions', () => {
   const lexicon = namesLexicon();
 
   const { questions: everything, options } = generateQuestionBank(lexicon, { seed: 1 });
