@@ -5,6 +5,7 @@ import {
   loadSettings,
   saveSettings,
   DEFAULT_SETTINGS,
+  DIFFICULTY_LABELS,
   type PlayerSettings,
   type Difficulty,
   type WordLength,
@@ -14,13 +15,14 @@ import { useAuth } from '../hooks/useAuth';
 import { discardUntouchedRun } from '../services/gameStart';
 import AppSettings from './AppSettings';
 
-const DIFFICULTY_OPTIONS: Array<{ value: Difficulty; label: string; definition: string }> = [
-  { value: 'adaptive', label: 'adaptive', definition: 'follows how you are doing: harder after a good run, easier after a bad one' },
-  { value: 'easy', label: 'easy', definition: 'the words most people know' },
-  { value: 'less_easy', label: 'less easy', definition: 'a step up' },
-  { value: 'medium', label: 'medium', definition: 'a fair test for a keen reader' },
-  { value: 'hard', label: 'hard', definition: 'uncommon words and finer distinctions' },
-  { value: 'hardest', label: 'hardest', definition: 'the rarest words, told apart from their nearest neighbours' },
+/** The difficulties in the order they are offered, each with what it means. (Their names are in services/settings.ts.) */
+const DIFFICULTY_OPTIONS: Array<{ value: Difficulty; definition: string }> = [
+  { value: 'adaptive', definition: 'follows how you are doing: harder after a good run, easier after a bad one' },
+  { value: 'easy', definition: 'the words most people know' },
+  { value: 'less_easy', definition: 'a step up' },
+  { value: 'medium', definition: 'a fair test for a keen reader' },
+  { value: 'hard', definition: 'uncommon words and finer distinctions' },
+  { value: 'hardest', definition: 'the rarest words, told apart from their nearest neighbours' },
 ];
 
 const WORD_LENGTH_OPTIONS: Array<{ value: WordLength; label: string; definition: string }> = [
@@ -150,7 +152,7 @@ const Settings: React.FC = () => {
                         onChange={() => change({ defaultDifficulty: option.value })}
                       />
                       <span className="sense-mark" aria-hidden="true">{selected ? '✓' : index + 1}</span>
-                      <span className="sense-label">{option.label}</span>
+                      <span className="sense-label">{DIFFICULTY_LABELS[option.value]}</span>
                       <span className="sense-def">: {option.definition}</span>
                     </label>
                   );

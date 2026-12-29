@@ -46,6 +46,26 @@ function highlightWord(example: string, word: string): ReactNode {
   );
 }
 
+/**
+ * Part of an entry that is not there until the server sends it: it opens in
+ * place (see .entry-reveal) rather than appearing all at once and shoving
+ * everything beneath it down.
+ */
+function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
+  return (
+    <span className={`entry-reveal ${open ? 'is-open' : ''}`}>
+      <span className="entry-reveal-inner">{children}</span>
+    </span>
+  );
+}
+
+/**
+ * One of the four options.
+ *
+ * It is laid out the same way before and after the entries are revealed, so
+ * what the player was reading stays where it was: the line they chose from
+ * does not move, and the rest of the entry opens around it.
+ */
 export default function DefinitionButton({
   definition,
   showsWord = false,
@@ -79,59 +99,75 @@ export default function DefinitionButton({
     </span>
   ) : null;
 
-  // Before the entries are revealed: just the definition, or just the word
-  if (!detail) {
-    return (
-      <button className={classNames.join(' ')} onClick={onClick} disabled={disabled}>
-        <div className="definition-content">
-          {showsWord
-            ? <span className="definition-text option-word">{mark}{definition}</span>
-            : <span className="definition-text">{mark}: {definition}</span>}
-        </div>
-      </button>
-    );
-  }
+  // The entry behind the option, once the server has sent it
+  const headword = detail ? detail.formattedSyllables || detail.syllables?.join('·') || detail.word : null;
+  const isAnswer = detail?.strategy === 'correct';
+  const examples = isAnswer ? detail?.examples ?? [] : [];
+  const synonyms = isAnswer ? detail?.synonyms ?? [] : [];
 
-  const headword = detail.formattedSyllables || detail.syllables?.join('·') || detail.word;
-  const isAnswer = detail.strategy === 'correct';
+  // What follows the headword on its line: how it is said, and what part of speech it is
+  const afterHeadword = detail && (
+    <>
+      {detail.ipa && <span className="dict-ipa">{detail.ipa}</span>}
+      {(detail.posName || detail.pos) && <span className="dict-pos">{detail.posName || detail.pos}</span>}
+      {showDebug && (
+        <span className="dict-metadata">
+          [{[
+            detail.simpleCategory,
+            formatStrategy(detail.strategy),
+            `Band ${detail.difficultyBand ?? 'N/A'}`,
+            detail.overallDifficultyScore?.toFixed(1) ?? 'N/A',
+          ].filter(Boolean).join(', ')}]
+        </span>
+      )}
+    </>
+  );
 
   return (
     <button className={classNames.join(' ')} onClick={onClick} disabled={disabled}>
-      <div className="definition-content dictionary-style">
-        {mark}
-        {headword && <span className="dict-word">{headword}</span>}
-        {detail.ipa && <span className="dict-ipa">{detail.ipa}</span>}
-        {(detail.posName || detail.pos) && <span className="dict-pos">{detail.posName || detail.pos}</span>}
-
-        {showDebug && (
-          <span className="dict-metadata">
-            [{[
-              detail.simpleCategory,
-              formatStrategy(detail.strategy),
-              `Band ${detail.difficultyBand ?? 'N/A'}`,
-              detail.overallDifficultyScore?.toFixed(1) ?? 'N/A',
-            ].filter(Boolean).join(', ')}]
-          </span>
-        )}
-
-        {/* An option that was a word is revealed with what that word means */}
-        <span className="definition-text">: {showsWord ? detail.definition ?? '' : definition}</span>
-
-        {isAnswer && detail.examples && detail.examples.length > 0 && (
-          <span className="entry-examples">
-            {detail.examples.map((example, index) => (
-              <span className="entry-example" key={index}>
-                {highlightWord(example, detail.word)}
+      <div className="definition-content">
+        {showsWord ? (
+          <>
+            {/* The option is a word: it becomes its own headword, and what it means opens beneath it */}
+            <span className="definition-text option-word">
+              {mark}
+              <span className="dict-word">{headword ?? definition}</span>
+              {afterHeadword}
+            </span>
+            <Reveal open={!!detail}>
+              {detail && <span className="definition-text">: {detail.definition ?? ''}</span>}
+            </Reveal>
+          </>
+        ) : (
+          <>
+            {/* The option is a definition: the word it belongs to opens above it */}
+            <Reveal open={!!detail}>
+              <span className="entry-headline">
+                {headword && <span className="dict-word">{headword}</span>}
+                {afterHeadword}
               </span>
-            ))}
-          </span>
+            </Reveal>
+            <span className="definition-text">{mark}: {definition}</span>
+          </>
         )}
 
-        {isAnswer && detail.synonyms && detail.synonyms.length > 0 && (
-          <span className="entry-synonyms">
-            <span className="entry-label">synonyms</span> {detail.synonyms.join(', ')}
-          </span>
-        )}
+        {/* The entry for the word that was asked: how it is used, and other words for it */}
+        <Reveal open={examples.length > 0 || synonyms.length > 0}>
+          {examples.length > 0 && detail && (
+            <span className="entry-examples">
+              {examples.map((example, index) => (
+                <span className="entry-example" key={index}>
+                  {highlightWord(example, detail.word)}
+                </span>
+              ))}
+            </span>
+          )}
+          {synonyms.length > 0 && (
+            <span className="entry-synonyms">
+              <span className="entry-label">synonyms</span> {synonyms.join(', ')}
+            </span>
+          )}
+        </Reveal>
       </div>
     </button>
   );

@@ -5,18 +5,9 @@ import { useAuth } from '../hooks/useAuth';
 import { useCountdown, formatClock } from '../hooks/useCountdown';
 import { getCurrentGame, completeGame } from '../services/api';
 import { localDeadline } from '../services/gameStart';
-import { loadSettings, type Difficulty } from '../services/settings';
+import { loadSettings, DIFFICULTY_LABELS, type Difficulty } from '../services/settings';
 import { loadSprintChoice, saveSprintChoice, SPRINT_DURATIONS } from '../services/sprintChoice';
 import type { ResumableGame } from '../types/index';
-
-const DIFFICULTY_LABELS: Record<Difficulty, string> = {
-  adaptive: 'adaptive',
-  easy: 'easy',
-  less_easy: 'less easy',
-  medium: 'medium',
-  hard: 'hard',
-  hardest: 'hardest',
-};
 
 const DIFFICULTY_ORDER: Difficulty[] = ['adaptive', 'easy', 'less_easy', 'medium', 'hard', 'hardest'];
 

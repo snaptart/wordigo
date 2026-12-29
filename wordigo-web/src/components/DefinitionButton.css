@@ -99,6 +99,7 @@
   margin-top: 0.5em;
   font-family: var(--font-definitions);
   font-size: var(--font-size-base);
+  line-height: 1.6;
 }
 
 .entry-example {
@@ -125,7 +126,6 @@
   margin-right: 0.25em;
 }
 
-/* Picked, and waiting for the server to say whether it was right */
 /* An option that is a word to choose, set like a headword */
 .definition-text.option-word {
   font-family: var(--font-secondary);
@@ -134,6 +134,19 @@
   color: var(--color-text-black);
 }
 
+/* Revealed, it is its own headword: the word keeps the weight it had as an
+   option, and what follows it on the line is set as in any other entry */
+.option-word .dict-word {
+  font-weight: inherit;
+}
+
+.option-word .dict-ipa,
+.option-word .dict-pos,
+.option-word .dict-metadata {
+  font-weight: var(--font-weight-normal);
+}
+
+/* Picked, and waiting for the server to say whether it was right */
 .definition-button.selected {
   background-color: rgba(0, 0, 0, 0.06);
 }
@@ -152,14 +165,38 @@
   --winnow-direction: slideOffRight;
 }
 
+/* An option is laid out the same way before and after its entry is revealed:
+   the line the player chose from stays put, and the rest opens around it */
 .definition-content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
+  display: block;
 }
 
-/* Dictionary-style layout */
-.definition-content.dictionary-style {
+/* Part of an entry that arrives after the answer. It opens over a quarter of
+   a second instead of appearing at once: the row grows from nothing to the
+   height of what is in it, so what lies beneath is moved down smoothly.
+   (With reduced motion asked for, index.css makes this immediate.) */
+.entry-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 280ms ease-out,
+    opacity 280ms ease-out;
+}
+
+.entry-reveal.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.entry-reveal-inner {
+  display: block;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The headword's line: the word, how it is said, its part of speech */
+.entry-headline {
   display: block;
   line-height: 1.6;
 }
@@ -213,10 +250,6 @@
     padding: var(--spacing-3);
     margin: var(--spacing-2) 0;
     font-size: var(--font-size-base);
-  }
-
-  .definition-content {
-    gap: var(--spacing-1);
   }
 
   .dict-metadata {

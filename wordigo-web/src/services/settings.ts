@@ -32,8 +32,20 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
 
 const GUEST_SETTINGS_KEY = 'wordigo_guest_settings';
 const GUEST_BAND_KEY = 'wordigo_guest_band';
+/** An account's settings as last loaded or saved on this device (the server's copy is the real one). */
+const ACCOUNT_SETTINGS_KEY = 'wordigo_settings_';
 
 const DIFFICULTIES: Difficulty[] = ['easy', 'less_easy', 'medium', 'hard', 'hardest', 'adaptive'];
+
+/** What each difficulty is called, wherever it is named. */
+export const DIFFICULTY_LABELS: Record<Difficulty, string> = {
+  adaptive: 'adaptive',
+  easy: 'easy',
+  less_easy: 'less easy',
+  medium: 'medium',
+  hard: 'hard',
+  hardest: 'hardest',
+};
 const WORD_LENGTHS: WordLength[] = ['short', 'medium', 'long', 'all'];
 
 // The settings in force right now, for code that cannot wait on a request
@@ -71,6 +83,32 @@ function readGuestSettings(): PlayerSettings {
   }
 }
 
+/** Keep a copy of an account's settings on this device, to show before the server has answered. */
+function rememberAccountSettings(userId: number, settings: PlayerSettings): void {
+  try {
+    localStorage.setItem(ACCOUNT_SETTINGS_KEY + userId, JSON.stringify(settings));
+  } catch {
+    // The settings are simply shown a moment later next time
+  }
+}
+
+/**
+ * The settings as this device last knew them, without asking the server: a
+ * guest's own, or the copy kept of an account's. Null if an account's have
+ * never been loaded here. For what is shown at once (the start screen);
+ * a game is always started with what `loadSettings` returns.
+ */
+export function rememberedSettings(userId?: number): PlayerSettings | null {
+  if (!userId) return readGuestSettings();
+
+  try {
+    const stored = localStorage.getItem(ACCOUNT_SETTINGS_KEY + userId);
+    return stored ? sanitize(JSON.parse(stored)) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Load the settings for whoever is playing: an account (by id) or a guest. */
 export async function loadSettings(userId?: number): Promise<PlayerSettings> {
   if (!userId) {
@@ -86,6 +124,7 @@ export async function loadSettings(userId?: number): Promise<PlayerSettings> {
     soundEnabled: preferences.soundEnabled,
     hapticsEnabled: preferences.hapticFeedbackEnabled,
   });
+  rememberAccountSettings(userId, current);
   return current;
 }
 
@@ -111,6 +150,7 @@ export async function saveSettings(userId: number | undefined, settings: PlayerS
     soundEnabled: clean.soundEnabled,
     hapticFeedbackEnabled: clean.hapticsEnabled,
   });
+  rememberAccountSettings(userId, clean);
 }
 
 /**
