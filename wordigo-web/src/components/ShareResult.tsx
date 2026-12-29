@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { track } from '../services/analytics';
 import './Daily.css';
 
 interface ShareResultProps {
@@ -6,6 +7,8 @@ interface ShareResultProps {
   text: string;
   /** A line under the buttons saying what is, and is not, in the text */
   note?: string;
+  /** What is being shared, for the usage counts */
+  kind?: 'daily' | 'vocabulary';
 }
 
 /**
@@ -13,7 +16,7 @@ interface ShareResultProps {
  * square per answer, with none of the day's words in it), or their estimated
  * vocabulary. Copies it, or hands it to the device's share sheet.
  */
-export default function ShareResult({ text, note = 'It names none of the words, so it spoils nothing.' }: ShareResultProps) {
+export default function ShareResult({ text, note = 'It names none of the words, so it spoils nothing.', kind = 'daily' }: ShareResultProps) {
   const [copied, setCopied] = useState<'no' | 'yes' | 'failed'>('no');
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
@@ -21,6 +24,7 @@ export default function ShareResult({ text, note = 'It names none of the words, 
     try {
       await navigator.clipboard.writeText(text);
       setCopied('yes');
+      track('share', kind);
     } catch {
       // No clipboard access (an old browser, or a page not served securely):
       // the text is on screen to be selected by hand
@@ -31,6 +35,7 @@ export default function ShareResult({ text, note = 'It names none of the words, 
   const share = async () => {
     try {
       await navigator.share({ text });
+      track('share', kind);
     } catch {
       // The player closed the share sheet: nothing to do
     }

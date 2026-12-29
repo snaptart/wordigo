@@ -47,6 +47,7 @@ import { PLACEMENT_BANDS, placementBand } from '../game/placement';
 import { answerSequence } from './dailyService';
 import { findPack, MIN_PACK_WORDS, PACK_RUN_LENGTH } from '../packs';
 import { getPackSenseIds } from './packService';
+import { getLexicon } from './lexiconService';
 import {
   QUESTION_TYPE_DEFINITION,
   QUESTION_TYPE_WORD,
@@ -420,13 +421,24 @@ function riskOffer(historyId: number, band: number, multiplier: number): ClientW
 
 /** The games whose words are all issued at the start: no more are fetched, and the last one ends the game. */
 function hasFixedWords(mode: string): boolean {
-  return mode === 'daily' || mode === 'placement' || mode === 'pack';
+  return mode === 'daily' || mode === 'placement' || mode === 'pack' || mode === 'review';
 }
 
-/** The games everyone plays on the same terms: no hints, and none earned. */
-function hasNoHints(mode: string): boolean {
-  return mode === 'daily' || mode === 'placement';
+/**
+ * Practice: placement (finding a level) and review (going back over missed
+ * words). Neither has strikes, and neither adds to the all-time total.
+ */
+function isPractice(mode: string): boolean {
+  return mode === 'placement' || mode === 'review';
 }
+
+/** The games with no hints, and none earned: the daily challenge (the same terms for everyone) and practice. */
+function hasNoHints(mode: string): boolean {
+  return mode === 'daily' || isPractice(mode);
+}
+
+/** Words asked in one review. */
+const REVIEW_RUN_LENGTH = 10;
 
 /** The band a question is scored at: its own, whichever way it was made. */
 function bandOf(word: PlayableWord): number {
@@ -730,6 +742,8 @@ interface StartGameParams {
   durationSeconds?: unknown;
   /** Pack only: which pack (see src/packs) */
   packKey?: unknown;
+  /** Review only, for a guest: the senses of the words their device has down as missed */
+  reviewSenseIds?: unknown;
 }
 
 interface StartGameResult {
@@ -820,6 +834,10 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
 
   if (mode === 'pack') {
     return startPackGame(params);
+  }
+
+  if (mode === 'review') {
+    return startReviewGame(params);
   }
 
   // A sprint lasts one of the lengths on offer; asking for any other is an error
@@ -1103,6 +1121,36 @@ async function startPackGame(params: StartGameParams): Promise<StartGameResult> 
 }
 
 /**
+ * Start a review: up to ten of the words the player last got wrong, asked
+ * again as classic questions. An account's are read from its lexicon; a
+ * guest's lexicon is on their device, which sends the words along.
+ */
+async function startReviewGame(params: StartGameParams): Promise<StartGameResult> {
+  const userId = await existingAccountId(params.userId);
+
+  let senseIds: number[];
+  if (userId) {
+    const lexicon = await getLexicon(userId, { filter: 'missed', limit: 100 });
+    senseIds = lexicon.words.map(word => word.senseId);
+  } else {
+    senseIds = Array.isArray(params.reviewSenseIds)
+      ? params.reviewSenseIds.filter((id): id is number => Number.isInteger(id) && id > 0).slice(0, 200)
+      : [];
+  }
+
+  if (senseIds.length === 0) {
+    throw new GameError(400, 'There is nothing to review: no word is waiting to be learned.');
+  }
+
+  const questions = await getBankQuestions({ count: REVIEW_RUN_LENGTH, onlySenseIds: senseIds });
+  if (questions.length === 0) {
+    throw new GameError(400, 'None of those words can be asked just now.');
+  }
+
+  return startFixedGame(params, { mode: 'review', label: 'review', questions, hints: false });
+}
+
+/**
  * A risk word: take it or pass.
  *
  * Taking it sends the question, to be answered like any other for
@@ -1167,9 +1215,10 @@ export async function decideRisk(
  * daily:     the same two-minute game for everyone, once a day.
  * placement: five words, one from each band, that set a new player's level.
  * pack:      a run through a word list of its own (a themed run, a pack).
+ * review:    the player's missed words again, from their lexicon.
  */
-export type GameMode = 'endless' | 'sprint' | 'daily' | 'placement' | 'pack';
-export const GAME_MODES: GameMode[] = ['endless', 'sprint', 'daily', 'placement', 'pack'];
+export type GameMode = 'endless' | 'sprint' | 'daily' | 'placement' | 'pack' | 'review';
+export const GAME_MODES: GameMode[] = ['endless', 'sprint', 'daily', 'placement', 'pack', 'review'];
 
 /** A run can be picked up again for this long after it was started. */
 const RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -1697,8 +1746,8 @@ export async function submitWordAnswer(
   let gameResults: CompleteGameResult | undefined;
   let endedBy: 'strikes' | 'completed' | undefined;
 
-  // Placement has no strikes: missing the hard words is what it is for
-  if (outcome.struckOut && game.mode !== 'placement') {
+  // Practice has no strikes: missing words is what placement and review are for
+  if (outcome.struckOut && !isPractice(game.mode)) {
     endedBy = 'strikes';
   } else if (hasFixedWords(game.mode)) {
     // A game with a fixed list of words: answering the last one ends it
@@ -2034,8 +2083,9 @@ async function finalizeGame(gameId: number, requested: CompleteReason): Promise<
     }
   }
 
-  // Update all-time score for logged-in users. Placement is a measurement, not a run: it earns nothing.
-  if (game.userID && finalScore > 0 && game.mode !== 'placement') {
+  // Update all-time score for logged-in users. Practice earns nothing: placement
+  // is a measurement, and review would pay a player for having missed words.
+  if (game.userID && finalScore > 0 && !isPractice(game.mode)) {
     await prisma.users.update({
       where: { id: game.userID },
       data: {

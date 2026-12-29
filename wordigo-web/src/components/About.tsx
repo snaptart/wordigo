@@ -49,6 +49,27 @@ const About: React.FC = () => (
           </p>
         </div>
       </section>
+
+      <section className="entry">
+        <h2 className="entry-head">
+          <span className="entry-word">pri·va·cy</span>
+          <span className="entry-ipa">/ˈpraɪvəsi/</span>
+          <span className="entry-pos">noun</span>
+        </h2>
+        <span className="entry-def">: what the game keeps, and what it does not</span>
+        <div className="prose">
+          <p>
+            As a guest, your settings, your lexicon and your progress are kept on your device and
+            nowhere else. With an account, your games and the words you met are kept with it, and
+            your username and points appear on the leaderboards.
+          </p>
+          <p>
+            The game counts how often things happen (a sprint started, a page opened), as a
+            running total per day. Nothing about you goes with a count: no account, no device, no
+            address. There is no advertising or tracking script from anyone else.
+          </p>
+        </div>
+      </section>
     </main>
   </div>
 );

@@ -20,6 +20,7 @@ import {
   completeGame,
 } from './api';
 import { loadSettings, getGuestBand, DEFAULT_SETTINGS } from './settings';
+import { deviceMissedSenseIds } from './lexicon';
 import type { PreloadedWord } from '../types/index';
 
 /** What the player chose for a new game, where the mode has choices (a sprint). */
@@ -127,6 +128,9 @@ export async function openGame(mode: string, userId?: number, options: GameOptio
 
   const started = mode === 'daily' || mode === 'placement'
     ? await startGame(mode)
+    : mode === 'review'
+      // An account's missed words are on the server; a guest's are on this device
+      ? await startGame('review', userId ? {} : { senseIds: deviceMissedSenseIds() })
     : mode === 'pack'
       ? await startGame('pack', { packKey: options.packKey })
       : await startGame(mode, {

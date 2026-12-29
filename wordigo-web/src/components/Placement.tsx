@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import PageHeader from './PageHeader';
 import { useAuth } from '../hooks/useAuth';
 import { markPlaced } from '../services/placement';
+import { track } from '../services/analytics';
 
 /**
  * /placement - offered to a new player before their first endless run: five
@@ -15,6 +16,7 @@ const Placement: React.FC = () => {
   const skip = () => {
     // Remembered, so the offer is not made again
     markPlaced(userId);
+    track('placement', 'skipped');
     navigate('/play/endless', { replace: true });
   };
 

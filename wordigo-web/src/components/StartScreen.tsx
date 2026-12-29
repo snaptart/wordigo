@@ -5,6 +5,7 @@ import { useAuth } from '../hooks/useAuth';
 import { prepareGame } from '../services/gameStart';
 import { getCurrentGame, getDailyStatus, getPacks } from '../services/api';
 import { needsPlacement } from '../services/placement';
+import { track } from '../services/analytics';
 import type { ResumableGame, DailyStatus, PackSummary } from '../types/index';
 import './StartScreen.css';
 
@@ -110,7 +111,10 @@ const StartScreen: React.FC = () => {
         <div className="game-modes">
           <button
             className="game-mode-card"
-            onClick={() => navigate(placementNeeded ? '/placement' : '/play/endless')}
+            onClick={() => {
+              if (placementNeeded) track('placement', 'offered');
+              navigate(placementNeeded ? '/placement' : '/play/endless');
+            }}
             onPointerEnter={prepareEndless}
             onPointerDown={prepareEndless}
             onFocus={prepareEndless}

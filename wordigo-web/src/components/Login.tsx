@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { logIn as logInRequest, errorMessage } from '../services/api';
 import { useAuth } from '../hooks/useAuth';
 import { useFeatures } from '../hooks/useFeatures';
+import GoogleSignIn from './GoogleSignIn';
 import './Auth.css';
 
 const Login: React.FC = () => {
@@ -104,6 +105,14 @@ const Login: React.FC = () => {
               )}
             </div>
           </form>
+
+          {/* Shown only when Google sign-in is set up on the server */}
+          <GoogleSignIn
+            onSignedIn={(result) => {
+              logIn(result.user, result.accessToken);
+              navigate(destination, { replace: true });
+            }}
+          />
         </section>
 
         <section className="entry">

@@ -12,6 +12,7 @@ import {
 import { giveFeedback } from '../services/feedback';
 import { useAuth } from '../hooks/useAuth';
 import { discardUntouchedRun } from '../services/gameStart';
+import AppSettings from './AppSettings';
 
 const DIFFICULTY_OPTIONS: Array<{ value: Difficulty; label: string; definition: string }> = [
   { value: 'adaptive', label: 'adaptive', definition: 'follows how you are doing: harder after a good run, easier after a bad one' },
@@ -265,6 +266,9 @@ const Settings: React.FC = () => {
                 </label>
               </div>
             </section>
+
+            {/* Installing the app and the daily reminder: shown only when they can do something */}
+            <AppSettings />
 
             <section className="entry">
               <div className="button-row">

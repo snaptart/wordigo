@@ -114,6 +114,11 @@ export function deviceLexiconPage(filter: LexiconFilter, page: number, limit: nu
   };
 }
 
+/** The senses of the words the guest last got wrong, latest first: what a review asks again. */
+export function deviceMissedSenseIds(limit: number = 100): number[] {
+  return readWords().filter(word => !word.ok).slice(0, limit).map(word => word.id);
+}
+
 /** How the guest has done at each band, for the vocabulary estimate. */
 export function deviceBandRecords(): BandRecord[] {
   const bands = read<Record<string, { a: number; r: number }>>(BANDS_KEY, {});

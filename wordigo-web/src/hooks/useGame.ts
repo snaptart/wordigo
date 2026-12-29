@@ -3,6 +3,7 @@ import { GameSession } from '../game/GameSession';
 import type { AnswerResult } from '../game/GameSession';
 import { fetchNextBatch, winnowWord, divulgeWord, decideRisk, isGameFinishedError, errorMessage } from '../services/api';
 import { recordWord } from '../services/lexicon';
+import { track } from '../services/analytics';
 import { takeGame, BATCH_SIZE, type GameOptions } from '../services/gameStart';
 import { setGuestBand } from '../services/settings';
 import { giveFeedback } from '../services/feedback';
@@ -15,16 +16,20 @@ import type { PreloadedWord, OptionDetail, CompleteGameResponse } from '../types
  *   daily:     the same two-minute game for everyone, once a day.
  *   placement: five words, one from each level, that find a new player's level.
  *   pack:      a run through a word list of its own (a themed run).
+ *   review:    the player's missed words again, from their lexicon.
  */
-export type GameMode = 'endless' | 'sprint' | 'daily' | 'placement' | 'pack';
+export type GameMode = 'endless' | 'sprint' | 'daily' | 'placement' | 'pack' | 'review';
 
-export const GAME_MODES: GameMode[] = ['endless', 'sprint', 'daily', 'placement', 'pack'];
+export const GAME_MODES: GameMode[] = ['endless', 'sprint', 'daily', 'placement', 'pack', 'review'];
 
 /** The games whose words all arrive at the start: no more are fetched, and the last one ends the game. */
-const hasFixedWordList = (mode: GameMode) => mode === 'daily' || mode === 'placement' || mode === 'pack';
+const hasFixedWordList = (mode: GameMode) => mode === 'daily' || mode === 'placement' || mode === 'pack' || mode === 'review';
 
-/** The games with no hints: everyone plays the daily on the same terms, and placement is a measurement. */
-export const hasNoHints = (mode: GameMode) => mode === 'daily' || mode === 'placement';
+/** Practice: placement and review. No strikes, no hints, nothing banked. */
+export const isPractice = (mode: GameMode) => mode === 'placement' || mode === 'review';
+
+/** The games with no hints: everyone plays the daily on the same terms, and practice has none. */
+export const hasNoHints = (mode: GameMode) => mode === 'daily' || isPractice(mode);
 
 const MAX_STRIKES = 3;
 
@@ -179,7 +184,9 @@ export function useGame(): UseGameResult {
       isTimedGame.current = opened.deadline !== null;
       hasFixedWords.current = hasFixedWordList(mode);
       noHints.current = hasNoHints(mode);
-      noStrikeOut.current = mode === 'placement';
+      noStrikeOut.current = isPractice(mode);
+      // Counted once per game begun, not per refresh of one in progress
+      if (opened.wordsCompleted === 0) track('game_start', mode);
       setAnsweredBefore(opened.wordsCompleted);
       setTotalWords(hasFixedWordList(mode) ? opened.wordsCompleted + opened.words.length : null);
       setStrikes(opened.strikes);
@@ -408,6 +415,7 @@ export function useGame(): UseGameResult {
     riskInFlight.current = true;
     try {
       const question = await decideRisk({ gameId: session.id, historyId: word.historyId, accept });
+      track('risk', accept ? 'taken' : 'passed');
 
       if (accept && question) {
         session.replaceCurrentWord(question);

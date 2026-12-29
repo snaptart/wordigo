@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { signUp, errorMessage } from '../services/api';
 import { useAuth } from '../hooks/useAuth';
+import GoogleSignIn from './GoogleSignIn';
 import './Auth.css';
 
 const SignUp: React.FC = () => {
@@ -147,6 +148,14 @@ const SignUp: React.FC = () => {
               </button>
             </div>
           </form>
+
+          {/* Shown only when Google sign-in is set up on the server */}
+          <GoogleSignIn
+            onSignedIn={(result) => {
+              logIn(result.user, result.accessToken);
+              navigate(destination, { replace: true });
+            }}
+          />
         </section>
 
         <section className="entry">

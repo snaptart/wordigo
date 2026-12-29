@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import './App.css';
 import type { CompleteGameResponse } from './types/index';
@@ -8,7 +8,8 @@ import { hasSeenLanding, markLandingSeen } from './services/firstUse';
 import { prepareGame, type GameOptions } from './services/gameStart';
 import { loadSprintChoice } from './services/sprintChoice';
 import { markPlaced } from './services/placement';
-import { setGuestBand } from './services/settings';
+import { noteGameEnd } from './services/gameEnd';
+import { track } from './services/analytics';
 
 import AuthProvider from './components/AuthProvider';
 import AppLayout from './components/AppLayout';
@@ -20,6 +21,8 @@ import SprintSetup from './components/SprintSetup';
 import Daily from './components/Daily';
 import Lexicon from './components/Lexicon';
 import Placement from './components/Placement';
+import Progress from './components/Progress';
+import Leaderboards from './components/Leaderboards';
 import GameHistory from './components/GameHistory';
 import Profile from './components/Profile';
 import Settings from './components/Settings';
@@ -62,6 +65,8 @@ interface ResultsState {
   mode: GameMode;
   /** What the game was started with, so "play again" starts another like it */
   options?: GameOptions;
+  /** A guest has just had a good run: ask whether they want to keep it */
+  offerSignUp?: boolean;
 }
 
 /** What a game page is handed when the player has made choices for it (a sprint's length and difficulty). */
@@ -99,14 +104,20 @@ function PlayPage() {
       // The results replace the game in the browser's history, so "back" from
       // them goes to the start screen rather than into a new game
       onFinished={(results) => {
-        const state: ResultsState = { results, mode: gameMode, options };
+        // Noted once, here, as the game ends: a guest's progress, the usage counts, placement
+        const offerSignUp = noteGameEnd(gameMode, results, userId);
+        const state: ResultsState = { results, mode: gameMode, options, offerSignUp };
         navigate('/results', { replace: true, state });
       }}
       // The daily challenge has a page of its own to go back to. Placement left
       // unfinished counts as skipped, and the run it was a prelude to begins.
       onLeave={() => {
-        if (gameMode === 'placement') markPlaced(userId);
-        navigate(gameMode === 'daily' ? '/daily' : gameMode === 'placement' ? '/play/endless' : '/', { replace: true });
+        if (gameMode === 'placement') {
+          markPlaced(userId);
+          track('placement', 'skipped');
+        }
+        const back: Partial<Record<GameMode, string>> = { daily: '/daily', placement: '/play/endless', review: '/lexicon' };
+        navigate(back[gameMode] ?? '/', { replace: true });
       }}
     />
   );
@@ -118,26 +129,19 @@ function ResultsPage() {
   const userId = useAuth().user?.id;
   const state = useLocation().state as ResultsState | null;
   const mode: GameMode = state?.mode ?? 'endless';
-  const placedBand = state?.results?.placement?.band;
-
-  // Placement is done with, whatever it found. A guest's level lives on the
-  // device (the server has already saved an account's).
-  useEffect(() => {
-    if (mode !== 'placement' || !state?.results) return;
-    markPlaced(userId);
-    if (!userId && placedBand) setGuestBand(placedBand);
-  }, [mode, userId, placedBand, state?.results]);
+  const results = state?.results;
 
   // Opened directly, with no run behind it
-  if (!state?.results) {
+  if (!state || !results) {
     return <Navigate to="/" replace />;
   }
 
   return (
     <div className="app">
       <GameResults
-        results={state.results}
+        results={results}
         mode={mode}
+        offerSignUp={state.offerSignUp}
         // The daily challenge is one go a day, and placement is done once: no "play again"
         onPlayAgain={mode === 'daily' || mode === 'placement'
           ? undefined
@@ -145,7 +149,7 @@ function ResultsPage() {
         onPlayAgainIntent={() => prepareGame(mode, userId)}
         onContinue={mode === 'placement' ? () => navigate('/play/endless', { replace: true }) : undefined}
         onLeaderboard={mode === 'daily' ? () => navigate('/daily', { replace: true }) : undefined}
-        onDone={() => navigate('/', { replace: true })}
+        onDone={() => navigate(mode === 'review' ? '/lexicon' : '/', { replace: true })}
       />
     </div>
   );
@@ -163,10 +167,25 @@ function AccountOnly({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/** Counts a visit: once per time the app is opened, as a guest or with an account. Nothing else is noted. */
+function VisitCounter() {
+  const { isGuest } = useAuth();
+  const counted = useRef(false);
+
+  useEffect(() => {
+    if (counted.current) return;
+    counted.current = true;
+    track('app_open', isGuest ? 'guest' : 'account');
+  }, [isGuest]);
+
+  return null;
+}
+
 function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
+        <VisitCounter />
         <Routes>
           {/* Pages that share the menu */}
           <Route element={<AppLayout />}>
@@ -178,6 +197,8 @@ function App() {
             <Route path="daily" element={<Daily />} />
             <Route path="lexicon" element={<Lexicon />} />
             <Route path="placement" element={<Placement />} />
+            <Route path="progress" element={<Progress />} />
+            <Route path="leaderboards" element={<Leaderboards />} />
             <Route path="lookup" element={<WordLookup />} />
             <Route path="help" element={<Help />} />
             <Route path="about" element={<About />} />

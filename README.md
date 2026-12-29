@@ -26,6 +26,10 @@ There is no Redis, no WebSocket server and no Next.js; older documents in this r
 - **Placement.** A new player is offered five words, one from each band, before their first endless run; every word they know starts them a level higher. It is a game of its own (mode `placement`): no strikes, no hints, nothing banked (`src/game/placement.ts`).
 - **Themed runs and packs** are games with a word list of their own (mode `pack`), started from the start screen like a mode. A themed run takes every word WordNet files under a concept ("kinds of nonsense"). Packs from outside word lists use the same mechanism and are defined in `src/packs`; none is shipped, because no list with a licence allowing commercial use has been checked yet.
 - **The lexicon** is every word a player has met, with whether they knew it. An account's is read from the server's record of their answers; a guest's is kept on their device. From it comes a rough "estimated vocabulary": the share answered right at each band, less what guessing would get, times the words in that band (`src/game/vocabulary.ts`). All-time points earn a rank, from neophyte to logodaedalus (`src/game/ranks.ts`).
+- **Review.** The lexicon's "to learn" words can be asked again (mode `review`): up to ten, no strikes, no points; a word got right moves to known.
+- **Progress and leaderboards.** `/progress` shows personal bests and a twelve-week calendar of days played (an account's from the server, a guest's from the device). `/leaderboards` has this week's points and points in all, for players with an account. Placement and review are practice and count for neither.
+- **Installable.** The app has a web manifest and a small service worker (`wordigo-web/public/sw.js`) that does not cache anything; it exists so the app can be installed and can show the daily reminder.
+- **Usage counts** are first-party and hold nothing personal: `POST /api/events` adds one to a per-day count for an event on a fixed list (`src/services/analyticsService.ts`); `npm run events:summary` prints them.
 - **Scoring** is the same for guests and accounts: word band × (10 + streak bonus), a quarter off per winnow hint, nothing for a divulged word (`src/game/scoring.ts`).
 - **Word Categories** in Settings are the only thing that decides which kinds of words, and names of people and places, a player is asked. Accounts save them on the server; guests keep them on their device.
 - **Runs can be resumed.** A run stays open until it ends, so a refresh or the back button loses nothing (`GET /api/game/current`).
@@ -91,6 +95,7 @@ npm run check:reset -- <account> # password reset, as a test account
 npm run check:timed -- <account> # sprint and the daily challenge: the clock, one attempt a day, the leaderboard
 npm run check:types              # the other kinds of question, each checked against the dictionary
 npm run check:extras -- <account> # placement, risk words, themed runs, the lexicon and the vocabulary estimate
+npm run check:engagement -- <account> # review, bests, leaderboards, usage counts, and that Google sign-in and the reminder stay off without their keys
 
 cd wordigo-web
 npm run build                    # type-check and build
@@ -106,6 +111,8 @@ These are built but stay switched off, and hidden in the app, until their enviro
 | Feature | Variables |
 | --- | --- |
 | Password reset by email (sent through [Resend](https://resend.com)) | `RESEND_API_KEY`, `EMAIL_FROM`, and `APP_URL` for the link |
+| "Continue with Google" on the log-in and sign-up pages | `GOOGLE_CLIENT_ID` (an OAuth client of type "Web application", with the site's address as an authorised JavaScript origin) |
+| The opt-in daily reminder (web push) | `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (`npm run push:keys` makes a pair), `CRON_SECRET`, and a daily scheduled `POST /api/push/send-daily` with the header `Authorization: Bearer <CRON_SECRET>` |
 
 `wordigo-backend/.env.example` describes every variable. One optional setting is not a feature switch: `DAILY_SECRET` is the secret the daily challenge's words are chosen with. If it is not set, `JWT_SECRET` is used, which is fine; set it only if you want to be able to change the login secret without changing the pattern of daily words.
 
