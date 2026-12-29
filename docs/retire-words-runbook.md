@@ -14,12 +14,18 @@ the generator is seeded and the bank has not changed.
 Either. Both orders were tested and nothing breaks in the gap:
 
 - **The code now on `main` with the rebuilt bank**: all nine of `main`'s rule checks pass.
-- **The new code with the bank as it is today**: all nine pass.
+- **The new code with the bank as it is today**: all nine pass, and so does the new `check:themes` apart from
+  the one line described below.
 
 **The rebuild first closes the gap soonest.** It can be done today from a checkout of `dev`, without waiting
 for the release: it is the rebuild that takes the retired words out of the questions and the pools. The release
 then adds the two smaller things only code can do: the reveal stops listing a retired word as a synonym
 ("midget" beside "dwarf"), and the live fallback (used only if the bank cannot serve) skips retired words.
+
+There is one more reason to rebuild first. The release brings seven new themed runs, and a theme draws on
+whatever the bank holds. Against the bank as it is today the new "kinds of sound" theme has one retired word
+in it (`npm run check:themes` says which); after the rebuild it has none. Nothing else about the themes
+depends on the order.
 
 ## Before you start
 
@@ -114,14 +120,14 @@ npm run check:retired
 ```
 
 - **Changes:** nothing. Without a URL the check only reads.
-- **Worked if** it ends `23 passed, 0 failed` (one more or fewer if the number of stored daily challenges
+- **Worked if** it ends `37 passed, 0 failed` (one more or fewer if the number of stored daily challenges
   differs). Before the rebuild the same command fails on nine lines; that is expected.
 - It checks that no active question of any type has a retired headword, that no stored pool or stored option
   holds a retired word or meaning, that no themed run draws one, that the reveal lists none as a synonym, and
   that every question was built under rules version 3.
 
 Once the release is live, the check can also try a review of missed words made up of retired words, which
-the server should refuse (so it writes nothing). That makes it `24 passed`:
+the server should refuse (so it writes nothing). That makes it `38 passed`:
 
 ```powershell
 npm run check:retired -- https://defindable.app/api
