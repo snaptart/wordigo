@@ -4,8 +4,11 @@
  * Builds a question straight from the dictionary, one word at a time. This is
  * the fallback for when the question bank cannot supply enough (it has not
  * been generated, it is switched off, or a player's filters leave too few):
- * it costs dozens of queries per question and applies none of the bank's
- * curation, so it is never the first choice.
+ * it costs dozens of queries per question and applies almost none of the
+ * bank's curation, so it is never the first choice. It does apply the two
+ * rules that are about what a player must never be shown: a retired word
+ * (questionBank/retiredWords.ts) and a definition the dictionary marks as
+ * offensive are skipped, as the word asked and as a wrong answer.
  *
  * Wrong answers come from the five-level scheme in difficulty_rules.md
  * (linguistWrongDefinitionService), the same scheme the bank is built with.
@@ -18,6 +21,17 @@ import { ResolvedWordSelection, WORD_LENGTH_THRESHOLDS } from './wordSelectionSe
 import { timerForDefinition } from '../questionBank/generator';
 import { DISTRACTORS_PER_QUESTION } from '../questionBank/draw';
 import { posName, displayWord } from '../utils/words';
+import { isOffensiveDefinition } from '../questionBank/curation';
+import { isRetired } from '../questionBank/retiredWords';
+
+/**
+ * Can this word, in this meaning, be shown at all: as the word asked, or as
+ * the word behind a wrong answer?
+ */
+export function isFitToShow(word: { lemma: string; cased?: string | null; pos?: string; definition: string }): boolean {
+  return !isOffensiveDefinition(word.definition)
+    && !isRetired({ lemma: word.lemma, cased: word.cased, pos: word.pos, definition: word.definition });
+}
 
 const SENSE_INCLUDE = {
   words: true,
@@ -122,6 +136,14 @@ export async function buildLiveQuestion(selection: ResolvedWordSelection): Promi
       if (length < threshold.min || length > threshold.max) continue;
     }
 
+    // Never a retired word or an offensive definition, whatever else the fallback lets through
+    if (!isFitToShow({
+      lemma: sense.words.lemma,
+      cased: sense.casedwords?.cased,
+      pos: sense.synsets.pos,
+      definition: sense.synsets.definition,
+    })) continue;
+
     const difficulty = sense.wordigo_difficulty_calculated;
 
     const correct: WordData = {
@@ -190,7 +212,14 @@ async function findWrongWords(
     }
   );
 
-  const chosen = results.slice(0, DISTRACTORS_PER_QUESTION);
+  const chosen = results
+    .filter(result => isFitToShow({
+      lemma: result.word.lemma,
+      cased: result.word.cased,
+      pos: result.word.pos,
+      definition: result.word.definition,
+    }))
+    .slice(0, DISTRACTORS_PER_QUESTION);
   const pronunciations = await Promise.all(
     chosen.map(result => fetchPronunciationData(displayWord(result.word)))
   );

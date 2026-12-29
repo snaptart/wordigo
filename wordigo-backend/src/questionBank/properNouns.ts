@@ -19,6 +19,7 @@ import {
   nameGivenAwayBy,
   isUsableProperName,
 } from './curation';
+import { RETIRED_REJECTION, isRetired } from './retiredWords';
 import { DistractorPick, Rng } from './distractors';
 import { DISTRACTORS_PER_QUESTION, drawCap, poolCap } from './draw';
 
@@ -231,6 +232,11 @@ export function buildProperIndex(lexicon: Lexicon): ProperIndex {
     const sense = chooseName(lexicon, synset, collection, mentions, nameOwners);
     if (!sense) {
       reject('no usable name');
+      continue;
+    }
+    // A name that is itself a retired word (a place called by a slur). A name that only has one among its words is a name.
+    if (isRetired({ lemma: sense.lemma, cased: sense.cased, pos: synset.pos, definition: synset.definition })) {
+      reject(RETIRED_REJECTION);
       continue;
     }
     // Falling back to an obscure alias would make a worse question than none
