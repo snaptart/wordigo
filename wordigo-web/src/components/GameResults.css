@@ -106,6 +106,65 @@
   display: none;
 }
 
+/* The words the player got wrong, set out as dictionary entries */
+.missed-words {
+  margin-bottom: var(--spacing-6);
+  text-align: left;
+}
+
+.missed-words-title {
+  font-family: var(--font-primary);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-normal);
+  font-style: italic;
+  color: var(--color-text-secondary);
+  margin-bottom: var(--spacing-3);
+  padding-bottom: var(--spacing-2);
+  border-bottom: var(--border-width-thin) solid var(--color-border-light);
+}
+
+.missed-words-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+}
+
+.missed-word {
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+  line-height: 1.6;
+  color: var(--color-text-primary);
+}
+
+.missed-headword {
+  font-family: var(--font-secondary);
+  font-weight: var(--font-weight-bold);
+  margin-right: 0.5em;
+}
+
+.missed-pos {
+  font-style: italic;
+  margin-right: 0.5em;
+}
+
+.missed-definition {
+  display: block;
+}
+
+.missed-chosen {
+  display: block;
+  margin-top: var(--spacing-1);
+  font-size: var(--font-size-sm);
+  font-style: italic;
+  color: var(--color-text-secondary);
+}
+
+.missed-chosen strong {
+  font-style: normal;
+  font-weight: var(--font-weight-bold);
+}
+
 .play-again-button {
   width: 100%;
   padding: var(--spacing-5);

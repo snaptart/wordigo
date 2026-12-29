@@ -21,6 +21,7 @@ function GameResults({ results, onPlayAgain, timerEnabled = true }: GameResultsP
   const accuracy = answered > 0
     ? Math.round((results.correctWords / answered) * 100)
     : 0;
+  const missedWords = results.missedWords ?? [];
 
   return (
     <div className="game-results">
@@ -53,6 +54,17 @@ function GameResults({ results, onPlayAgain, timerEnabled = true }: GameResultsP
             <div className="breakdown-value">{accuracy}%</div>
           </div>
 
+          {results.bestStreak !== undefined && results.bestStreak > 1 && (
+            <>
+              <div className="breakdown-divider"></div>
+
+              <div className="breakdown-item">
+                <div className="breakdown-label">Best Streak</div>
+                <div className="breakdown-value">{results.bestStreak} in a row</div>
+              </div>
+            </>
+          )}
+
           {results.totalPointsAllTime !== undefined && (
             <>
               <div className="breakdown-divider"></div>
@@ -64,6 +76,30 @@ function GameResults({ results, onPlayAgain, timerEnabled = true }: GameResultsP
             </>
           )}
         </div>
+
+        {missedWords.length > 0 && (
+          <section className="missed-words" aria-labelledby="missed-words-title">
+            <h2 className="missed-words-title" id="missed-words-title">
+              {missedWords.length === 1 ? 'the word you missed' : 'the words you missed'}
+            </h2>
+
+            <ul className="missed-words-list">
+              {missedWords.map((missed, index) => (
+                <li className="missed-word" key={`${missed.word}-${index}`}>
+                  <span className="missed-headword">{missed.word}</span>
+                  {missed.posName && <span className="missed-pos">{missed.posName}</span>}
+                  <span className="missed-definition">: {missed.definition}</span>
+                  {missed.chosenDefinition && (
+                    <span className="missed-chosen">
+                      you chose “{missed.chosenDefinition}”
+                      {missed.chosenWord && <>, which is <strong>{missed.chosenWord}</strong></>}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         <button className="play-again-button" onClick={onPlayAgain}>
           Play Again

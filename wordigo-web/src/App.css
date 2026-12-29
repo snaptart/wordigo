@@ -120,6 +120,75 @@
   opacity: 0.5;
 }
 
+/* "end run": banks the score and goes to the results */
+.end-run-button {
+  min-height: 44px;
+  padding: var(--spacing-2) var(--spacing-3);
+  font-size: var(--font-size-lg);
+  font-family: var(--font-primary);
+  font-weight: var(--font-weight-normal);
+  color: var(--color-text-secondary);
+  background: none;
+  border: none;
+  cursor: pointer;
+  transition: color var(--transition-fast);
+  text-transform: lowercase;
+  white-space: nowrap;
+}
+
+.end-run-button:hover:not(:disabled) {
+  color: var(--color-text-primary);
+}
+
+.end-run-button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.end-run-button.end-run-yes {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-bold);
+}
+
+.end-run-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+}
+
+.end-run-question {
+  font-size: var(--font-size-base);
+  font-family: var(--font-primary);
+  font-style: italic;
+  color: var(--color-text-secondary);
+  padding: 0 var(--spacing-2);
+}
+
+/* Beside the points: how long the current streak is */
+.streak-note {
+  font-weight: var(--font-weight-normal);
+  font-style: italic;
+}
+
+/* A wrong answer: says which strike it was, in the strike colour */
+.points-earned-header.points-missed {
+  color: var(--color-error-text-dark);
+}
+
+/* After the last strike the note sits above the button, not beside it */
+.next-word-container:has(.run-over-note) {
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.run-over-note {
+  font-size: var(--font-size-base);
+  font-family: var(--font-primary);
+  font-style: italic;
+  color: var(--color-text-secondary);
+}
+
 .score-display {
   font-size: var(--font-size-xl);
   font-family: var(--font-primary);

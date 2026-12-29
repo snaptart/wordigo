@@ -6,15 +6,7 @@
 
 import prisma from '../utils/prisma';
 import type { WordLookupResponse } from '../controllers/wordLookupController';
-import {
-  parseSyllablesFromIPA,
-  formatSyllablesForDisplay,
-  getSyllableCountAlgorithmic
-} from '../utils/pronunciationUtils';
-import {
-  syllabifyEnglishWord,
-  formatEnglishSyllables
-} from '../utils/englishSyllabifier';
+import { buildPronunciationData } from '../utils/pronunciationBuilder';
 
 
 /**
@@ -123,78 +115,22 @@ export async function lookupWord(
       }
     }
 
-    // Get pronunciation data (IPA)
-    let pronunciation: WordLookupResponse['pronunciation'] = undefined;
-    const pronunciationRecords = await prisma.wordigo_pronunciations.findMany({
-      where: {
-        word: word,
-      },
-      take: 1, // Get the first pronunciation (some words have multiple)
-    });
+    // Pronunciation: IPA and CMUdict's syllable count, when the word has them
+    const [pronunciationRecords, cmudictRecord] = await Promise.all([
+      prisma.wordigo_pronunciations.findMany({
+        where: { word },
+        take: 1, // Some words have several pronunciations; show the first
+      }),
+      prisma.wordigo_cmudict_syllables.findFirst({
+        where: { word },
+      }),
+    ]);
 
-    // Get syllable data (CMUDict)
-    const cmudictRecord = await prisma.wordigo_cmudict_syllables.findFirst({
-      where: {
-        word: word,
-      },
-    });
-
-    if (pronunciationRecords.length > 0) {
-      const ipa = pronunciationRecords[0].ipa;
-
-      // Use CMUDict syllable count if available (more accurate)
-      let syllableCount = 0;
-      let syllables: string[] = [];
-      let formattedSyllables = '';
-
-      if (cmudictRecord) {
-        // Use accurate CMUDict syllable data + English syllabification
-        syllableCount = cmudictRecord.syllable_count;
-
-        // Generate English syllables from the word
-        const englishSyllables = syllabifyEnglishWord(word, syllableCount);
-        syllables = englishSyllables;
-        formattedSyllables = formatEnglishSyllables(englishSyllables);
-      } else {
-        // Fall back to IPA parsing
-        const parsed = parseSyllablesFromIPA(ipa);
-        syllableCount = parsed.syllableCount;
-        syllables = parsed.syllables;
-        formattedSyllables = formatSyllablesForDisplay(
-          parsed.syllables,
-          parsed.primaryStress,
-          parsed.secondaryStress
-        );
-      }
-
-      pronunciation = {
-        ipa,
-        syllables,
-        syllableCount,
-        formattedSyllables,
-      };
-    } else if (cmudictRecord) {
-      // Have CMUDict but no IPA - generate English syllables
-      const englishSyllables = syllabifyEnglishWord(word, cmudictRecord.syllable_count);
-      pronunciation = {
-        ipa: '', // No IPA available
-        syllables: englishSyllables,
-        syllableCount: cmudictRecord.syllable_count,
-        formattedSyllables: formatEnglishSyllables(englishSyllables),
-      };
-    } else {
-      // Fallback: Use algorithmic syllable counting
-      const syllableCount = getSyllableCountAlgorithmic(word);
-      if (syllableCount > 0) {
-        const englishSyllables = syllabifyEnglishWord(word, syllableCount);
-        pronunciation = {
-          ipa: '',
-          syllables: englishSyllables,
-          syllableCount,
-          formattedSyllables: formatEnglishSyllables(englishSyllables),
-        };
-      }
-    }
+    const pronunciation: WordLookupResponse['pronunciation'] = buildPronunciationData(
+      word,
+      pronunciationRecords[0]?.ipa,
+      cmudictRecord?.syllable_count
+    );
 
     // Get user history if userId is provided
     let userHistory: WordLookupResponse['userHistory'] = undefined;

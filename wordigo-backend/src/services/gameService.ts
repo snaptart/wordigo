@@ -12,20 +12,20 @@
 
 import { Prisma } from '@prisma/client';
 import prisma from '../utils/prisma';
-import { GameWord, getRandomWord } from './wordService';
+import { GameWord, getRandomWord, getPosName } from './wordService';
 import { resolveWordSelection, getRandomWordForSelection, WORD_LENGTH_THRESHOLDS } from './wordSelectionService';
 import { getBankQuestions, ServedQuestion } from './questionBankService';
-import { updateAdaptiveDifficulty, getUserPreferences } from './userPreferencesService';
-import { ScoringService } from './scoringService';
+import { saveAdaptiveBand, getUserPreferences } from './userPreferencesService';
 import { loadOptionDetails, OptionDetail } from './optionDetailService';
 import { displayOrder, winnowOrder } from '../utils/optionOrder';
 import type { PronunciationData } from '../utils/pronunciationBuilder';
+import { applyAnswer, AnswerOutcome, MAX_STRIKES, MAX_HINTS, CORRECT_RESULT } from '../game/rules';
+import { clampBand, DEFAULT_BAND } from '../game/scoring';
 
-const MAX_STRIKES = 3;
-const MAX_HINTS = 3;
 const MAX_BATCH_SIZE = 20;
-const CORRECT_RESULT = 4; // wordigo_result: 4 = correct, 1-3 = the strike number
 const WORD_BUILD_CONCURRENCY = 10;
+// How often an answer is recomputed when another request changed the game first
+const MAX_ANSWER_ATTEMPTS = 4;
 
 /**
  * An error the client caused or can act on. Controllers send `status` as the
@@ -363,6 +363,13 @@ export interface ClientWord {
   definitions: string[];
   /** Suggested seconds to answer */
   timer: number;
+  /** The word's difficulty band (1-5): what a right answer is scored at */
+  band: number;
+}
+
+/** The band a question is scored at: its own, whichever way it was made. */
+function bandOf(word: PlayableWord): number {
+  return clampBand('band' in word ? word.band : word.correctWord.difficulty_band);
 }
 
 function toClientWord(word: PlayableWord, historyId: number): ClientWord {
@@ -385,6 +392,7 @@ function toClientWord(word: PlayableWord, historyId: number): ClientWord {
     pronunciation: word.correctWord.pronunciation,
     definitions: order.map(senseId => definitionBySense.get(senseId)!),
     timer: word.timer,
+    band: bandOf(word),
   };
 }
 
@@ -407,10 +415,9 @@ function storedDisplayOrder(record: IssuedOptions): number[] {
   return displayOrder(record.senseid, storedWrongSenseIds(record), record.defOrder);
 }
 
-const DEFAULT_BAND = 3; // medium
-
 /**
- * Get `count` questions for a player, skipping any sense in `excludeSenseIds`.
+ * Get `count` questions at a difficulty band for a player, skipping any sense
+ * in `excludeSenseIds`.
  *
  * Questions come from the question bank when it has them: one query, already
  * curated. Anything the bank cannot supply (it has not been generated yet, or
@@ -419,17 +426,21 @@ const DEFAULT_BAND = 3; // medium
 async function generateWords(
   count: number,
   userId: number | null,
-  presetBand: number | null,
+  band: number,
   excludeSenseIds: Iterable<number> = []
 ): Promise<PlayableWord[]> {
-  // Logged-in players get their saved preferences; resolve them once for the whole batch
-  const selection = userId ? await resolveWordSelection({ userId }) : null;
+  // Logged-in players get their saved Word Categories and word length; resolve
+  // them once for the whole batch. The band is the game's, which for an
+  // adaptive game may have moved since the preferences were saved.
+  const selection = userId
+    ? { ...(await resolveWordSelection({ userId })), difficultyBand: band }
+    : null;
 
   const words: PlayableWord[] = [];
   const used = new Set<number>(excludeSenseIds);
 
   const banked = await getBankQuestions({
-    band: selection?.difficultyBand ?? presetBand ?? DEFAULT_BAND,
+    band,
     count,
     excludeSenseIds: Array.from(used),
     // The player's Word Categories. Names of people and places follow them
@@ -449,7 +460,7 @@ async function generateWords(
   // several database round trips, and building them one after another was
   // what made starting a game take many seconds.
   const buildOne = (): Promise<GameWord> =>
-    selection ? getRandomWordForSelection(selection) : getRandomWord(presetBand || undefined);
+    selection ? getRandomWordForSelection(selection) : getRandomWord(band);
 
   let attemptsLeft = (count - words.length) * 4; // bounded, so a bad filter can't loop forever
   let lastError: unknown;
@@ -502,6 +513,7 @@ async function issueWords(
       senseidFalse: word.wrongWords[0].senseid, // Keep for backward compatibility
       wrongSenseIds: word.wrongWords.map(w => w.senseid),
       defOrder: word.defOrder,
+      band: bandOf(word),
       userID: game.userID,
       phpSessionID: game.phpSessionID,
       wordigoTts: game.timeLimit,
@@ -534,7 +546,47 @@ interface StartGameResult {
   timeLimit: number;
   timerEnabled: boolean;
   hintsRemaining: number;
+  /** The band the first words are drawn from */
+  band: number;
+  /** Whether the band follows the player's answers */
+  adaptive: boolean;
   words: ClientWord[];
+}
+
+/** Words sent when a game starts; more are fetched as the player goes. */
+const START_BATCH_SIZE = 10;
+
+/** The band a new adaptive player starts at, until they have a record. */
+const ADAPTIVE_START_BAND = 1;
+
+/**
+ * The band a game starts at, and whether it adapts.
+ *
+ * A fixed difficulty is its preset's band. Adaptive starts where the player's
+ * last adaptive game left off.
+ */
+async function resolveGameDifficulty(
+  userId: number | null,
+  presetBand: number | null
+): Promise<{ band: number; adaptive: boolean }> {
+  if (presetBand !== null) {
+    return { band: clampBand(presetBand), adaptive: false };
+  }
+
+  if (!userId) {
+    return { band: DEFAULT_BAND, adaptive: true };
+  }
+
+  try {
+    const preferences = await getUserPreferences(userId);
+    return {
+      band: clampBand(preferences.adaptiveDifficultyData?.currentBand ?? ADAPTIVE_START_BAND),
+      adaptive: true,
+    };
+  } catch (error) {
+    console.error('Error reading adaptive difficulty, starting at the default band:', error);
+    return { band: DEFAULT_BAND, adaptive: true };
+  }
 }
 
 /**
@@ -567,6 +619,8 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
     }
   }
 
+  const { band, adaptive } = await resolveGameDifficulty(userId, preset.difficultyBand);
+
   // Create the game record and build its questions at the same time
   const [game, words] = await Promise.all([
     prisma.wordigo_games.create({
@@ -574,7 +628,7 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
         userID: userId,
         phpSessionID: params.sessionId,
         difficulty: params.difficulty,
-        totalWords: preset.wordCount,
+        totalWords: START_BATCH_SIZE,
         timeLimit: preset.timeLimit,
         timerEnabled,
         wordsCompleted: 0,
@@ -582,10 +636,12 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
         gameStatus: 'in_progress',
         // Hints are for logged-in players; guests play without them
         hints_remaining: userId ? MAX_HINTS : 0,
+        band,
+        adaptive,
       },
     }),
     // Don't let a word failure reject before the game row exists; handle it below
-    generateWords(preset.wordCount, userId, preset.difficultyBand).catch((error: unknown) => error as Error),
+    generateWords(START_BATCH_SIZE, userId, band).catch((error: unknown) => error as Error),
   ]);
 
   if (words instanceof Error) {
@@ -598,7 +654,7 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
 
   const issuedWords = await issueWords(game, words);
 
-  if (issuedWords.length !== preset.wordCount) {
+  if (issuedWords.length !== START_BATCH_SIZE) {
     await prisma.wordigo_games.update({
       where: { id: game.id },
       data: { totalWords: issuedWords.length },
@@ -612,6 +668,8 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
     timeLimit: preset.timeLimit,
     timerEnabled,
     hintsRemaining: game.hints_remaining,
+    band,
+    adaptive,
     words: issuedWords,
   };
 }
@@ -665,27 +723,9 @@ async function loadGameAndWord(params: WordRequest, caller: GameCaller) {
 type LoadedGame = Awaited<ReturnType<typeof loadGameAndWord>>['game'];
 type LoadedWord = NonNullable<Awaited<ReturnType<typeof loadGameAndWord>>['record']>;
 
-/** Wrong answers recorded so far for a game. */
-function countStrikes(gameId: number): Promise<number> {
-  return prisma.wordigo_history.count({
-    where: {
-      wordigoGameID: gameId,
-      wordigoResult: {
-        not: CORRECT_RESULT,
-        gte: 1,
-      },
-    },
-  });
-}
-
-/** The difficulty level a logged-in player's points are scaled by. */
-async function scoringDifficulty(userId: number): Promise<number> {
-  try {
-    return ScoringService.getDifficultyLevel(await getUserPreferences(userId));
-  } catch (error) {
-    console.error('Error fetching user preferences for scoring:', error);
-    return 3; // medium
-  }
+/** Wrong answers so far. Every answered word is either right or a strike. */
+function strikesOf(game: { wordsCompleted: number; correctWords: number }): number {
+  return Math.min(Math.max(0, game.wordsCompleted - game.correctWords), MAX_STRIKES);
 }
 
 interface SubmitWordAnswerParams extends WordRequest {
@@ -705,6 +745,9 @@ interface SubmitWordAnswerResult {
   pointsEarned: number;       // Points earned for this word
   hintsRemaining: number;     // Updated hint count after this answer
   sessionScore: number;       // Running total score for the game
+  streak: number;             // Right answers in a row, after this one
+  band: number;               // The band the game is drawing words from now
+  bandChanged: boolean;       // Adaptive difficulty moved with this answer
   gameResults?: CompleteGameResult; // Present when this answer ended the game
 }
 
@@ -713,7 +756,8 @@ interface SubmitWordAnswerResult {
  *
  * Whether the answer is right is decided here, from the history row created
  * when the word was issued - never from anything the client claims. The same
- * row holds the hints used on the word (see winnowWord, divulgeWord).
+ * row holds the hints used on the word (see winnowWord, divulgeWord) and the
+ * band it is scored at.
  *
  * The first answer received for a word is the one that counts. Sending
  * another gets that first answer's result back, so a client whose connection
@@ -725,7 +769,9 @@ export async function submitWordAnswer(
 ): Promise<SubmitWordAnswerResult> {
   const { gameId, historyId, selectedIndex } = params;
 
-  const { game, record } = await loadGameAndWord(params, caller);
+  const loaded = await loadGameAndWord(params, caller);
+  const { record } = loaded;
+  let game = loaded.game;
 
   if (record && record.senseidSelected !== null) {
     return replayAnswer(game, record);
@@ -757,7 +803,7 @@ export async function submitWordAnswer(
       wordigoGameID: gameId,
       senseidSelected: null,
     },
-    data: { senseidSelected: selectedSenseId },
+    data: { senseidSelected: selectedSenseId, answeredAt: new Date() },
   });
 
   if (claimed.count === 0) {
@@ -765,80 +811,88 @@ export async function submitWordAnswer(
   }
 
   const isCorrect = selectedSenseId === record.senseid;
-  const isGuest = !game.userID;
+  const wordBand = record.band ?? record.correctSense?.wordigo_difficulty_calculated?.difficulty_band;
 
-  // The player is waiting on this reply to see whether they were right, so
-  // independent lookups run side by side
-  const [currentStrikes, difficulty] = await Promise.all([
-    countStrikes(gameId),
-    isCorrect && !isGuest ? scoringDifficulty(game.userID!) : Promise.resolve(3),
-  ]);
+  // Work out what the answer does to the game and store it, but only if the
+  // game is still as it was read. If another answer got in first (or the
+  // player quit), read it again and recompute, so strikes, streak and score
+  // are never built on a stale copy.
+  let outcome: AnswerOutcome;
+  for (let attempt = 1; ; attempt++) {
+    outcome = applyAnswer(
+      {
+        strikes: strikesOf(game),
+        hintsRemaining: game.hints_remaining || 0,
+        isGuest: !game.userID,
+        streak: game.current_streak,
+        bestStreak: game.best_streak,
+        sessionScore: game.session_score || 0,
+        band: game.band ?? wordBand ?? DEFAULT_BAND,
+        adaptive: game.adaptive,
+        windowAnswers: game.window_answers,
+        windowCorrect: game.window_correct,
+      },
+      {
+        correct: isCorrect,
+        divulged: record.divulged,
+        hintsUsed: record.hints_used,
+        wordBand,
+      }
+    );
 
-  const newStrikes = isCorrect ? currentStrikes : Math.min(currentStrikes + 1, MAX_STRIKES);
-  const wordigoResult = isCorrect ? CORRECT_RESULT : newStrikes;
-
-  // Hints were taken from the game as they were used. A correct answer earns
-  // one back, up to the cap. Guests have none.
-  let newHintsRemaining = isGuest ? 0 : Math.max(0, game.hints_remaining || 0);
-  if (isCorrect && !isGuest) {
-    newHintsRemaining = Math.min(newHintsRemaining + 1, MAX_HINTS);
-  }
-
-  // Calculate points for this word (only if correct)
-  let pointsEarned = 0;
-  if (isCorrect) {
-    const wordText = record.correctSense?.words?.lemma || '';
-
-    pointsEarned = ScoringService.calculateWordScore({
-      hintsUsed: record.hints_used,
-      difficulty,
-      wordLength: ScoringService.getWordLengthCategory(wordText.length),
-      divulged: record.divulged,
-      isGuest,
+    const stored = await prisma.wordigo_games.updateMany({
+      where: { id: gameId, gameStatus: 'in_progress', wordsCompleted: game.wordsCompleted },
+      data: {
+        wordsCompleted: { increment: 1 },
+        correctWords: { increment: isCorrect ? 1 : 0 },
+        session_score: outcome.sessionScore,
+        hints_remaining: outcome.hintsRemaining,
+        current_streak: outcome.streak,
+        best_streak: outcome.bestStreak,
+        band: outcome.band,
+        window_answers: outcome.windowAnswers,
+        window_correct: outcome.windowCorrect,
+      },
     });
+
+    if (stored.count === 1) break;
+
+    const current = await prisma.wordigo_games.findUnique({ where: { id: gameId } });
+
+    if (!current || current.gameStatus !== 'in_progress' || attempt >= MAX_ANSWER_ATTEMPTS) {
+      // The game was finished in the meantime (the player quit): this answer
+      // does not count, and the word goes back to unanswered
+      await prisma.wordigo_history.deleteMany({
+        where: { wordigoHistoryID: historyId, wordigoResult: null },
+      });
+      throw new GameError(409, 'This game is already finished');
+    }
+
+    game = current;
   }
 
-  const currentBand = record.correctSense?.wordigo_difficulty_calculated?.difficulty_band;
-
-  const [, gameUpdate] = await Promise.all([
+  await Promise.all([
     // The result and score for this word
     prisma.wordigo_history.update({
       where: { wordigoHistoryID: historyId },
       data: {
-        wordigoResult,
-        points_earned: pointsEarned,
+        wordigoResult: outcome.result,
+        points_earned: outcome.points,
       },
     }),
-    // Game stats, but only while the game is still open. If it was finished
-    // in the meantime (the player quit), this answer does not count.
-    prisma.wordigo_games.updateMany({
-      where: { id: gameId, gameStatus: 'in_progress' },
-      data: {
-        wordsCompleted: { increment: 1 },
-        correctWords: { increment: isCorrect ? 1 : 0 },
-        session_score: { increment: pointsEarned },
-        hints_remaining: newHintsRemaining,
-      },
-    }),
-    // Adaptive difficulty, for logged-in players. Never fails the request.
-    game.userID && currentBand
-      ? updateAdaptiveDifficulty(game.userID, isCorrect, record.wordigoTts || 30, currentBand)
-          .catch(error => console.error('Error updating adaptive difficulty:', error))
+    // A logged-in player's next adaptive game starts where this one has got to.
+    // Never fails the request.
+    outcome.bandChanged && game.userID
+      ? saveAdaptiveBand(game.userID, outcome.band)
+          .catch(error => console.error('Error saving adaptive difficulty:', error))
       : Promise.resolve(),
   ]);
 
-  if (gameUpdate.count === 0) {
-    throw new GameError(409, 'This game is already finished');
-  }
-
-  const newSessionScore = (game.session_score || 0) + pointsEarned;
-
-  // Check if game is over due to strikes. The server finishes the game itself
-  // so the score is banked even if the client never asks for the results.
-  const gameOver = newStrikes >= MAX_STRIKES;
+  // The server finishes the game itself on the last strike, so the score is
+  // banked even if the client never asks for the results.
   let gameResults: CompleteGameResult | undefined;
 
-  if (gameOver) {
+  if (outcome.struckOut) {
     await finalizeGame(gameId, 'strikes', 0);
     gameResults = await buildGameResults(gameId);
   }
@@ -847,12 +901,15 @@ export async function submitWordAnswer(
     correct: isCorrect,
     correctIndex: order.indexOf(record.senseid),
     selectedIndex,
-    strikes: newStrikes,
-    gameOver,
-    reason: gameOver ? 'strikes' : undefined,
-    pointsEarned,
-    hintsRemaining: newHintsRemaining,
-    sessionScore: newSessionScore,
+    strikes: outcome.strikes,
+    gameOver: outcome.struckOut,
+    reason: outcome.struckOut ? 'strikes' : undefined,
+    pointsEarned: outcome.points,
+    hintsRemaining: outcome.hintsRemaining,
+    sessionScore: outcome.sessionScore,
+    streak: outcome.streak,
+    band: outcome.band,
+    bandChanged: outcome.bandChanged,
     gameResults,
   };
 }
@@ -867,11 +924,8 @@ async function replayAnswer(game: LoadedGame, record: LoadedWord): Promise<Submi
   }
 
   const finished = game.gameStatus !== 'in_progress';
-
-  const [strikes, gameResults] = await Promise.all([
-    countStrikes(game.id),
-    finished ? buildGameResults(game.id) : Promise.resolve(undefined),
-  ]);
+  const strikes = strikesOf(game);
+  const gameResults = finished ? await buildGameResults(game.id) : undefined;
 
   const order = storedDisplayOrder(record);
 
@@ -879,12 +933,15 @@ async function replayAnswer(game: LoadedGame, record: LoadedWord): Promise<Submi
     correct: record.wordigoResult === CORRECT_RESULT,
     correctIndex: order.indexOf(record.senseid),
     selectedIndex: order.indexOf(record.senseidSelected),
-    strikes: Math.min(strikes, MAX_STRIKES),
+    strikes,
     gameOver: finished,
     reason: finished && strikes >= MAX_STRIKES ? 'strikes' : undefined,
     pointsEarned: record.points_earned,
     hintsRemaining: game.userID ? Math.max(0, game.hints_remaining || 0) : 0,
     sessionScore: game.session_score || 0,
+    streak: game.current_streak,
+    band: clampBand(game.band ?? record.band),
+    bandChanged: false,
     gameResults,
   };
 }
@@ -1025,7 +1082,19 @@ interface CompleteGameResult {
   totalWords: number;            // Words issued for the game (answered or not)
   strikes: number;
   reason: CompleteReason;
+  bestStreak: number;            // Longest run of right answers in the game
+  missedWords: MissedWord[];     // What the player got wrong, in the order they met it
   totalPointsAllTime?: number;   // Only for logged-in users
+}
+
+/** A word the player got wrong, with what it means and what they took it for. */
+interface MissedWord {
+  word: string;
+  posName?: string;
+  definition: string;
+  /** The definition the player picked instead, and the word it really belongs to */
+  chosenDefinition?: string;
+  chosenWord?: string;
 }
 
 /**
@@ -1104,15 +1173,27 @@ async function buildGameResults(gameId: number): Promise<CompleteGameResult> {
 
   const finalScore = game.finalScore ?? game.session_score ?? 0;
 
-  let totalPointsAllTime: number | undefined = undefined;
-  if (game.userID) {
-    const user = await prisma.users.findUnique({
-      where: { id: game.userID },
-      select: { total_points_all_time: true },
-    });
-
-    totalPointsAllTime = user?.total_points_all_time || 0;
-  }
+  const [user, missed] = await Promise.all([
+    game.userID
+      ? prisma.users.findUnique({
+          where: { id: game.userID },
+          select: { total_points_all_time: true },
+        })
+      : Promise.resolve(null),
+    // The words answered wrong, with the definition that was picked instead
+    prisma.wordigo_history.findMany({
+      where: {
+        wordigoGameID: gameId,
+        senseidSelected: { not: null },
+        wordigoResult: { not: CORRECT_RESULT, gte: 1 },
+      },
+      orderBy: { wordigoHistoryID: 'asc' },
+      include: {
+        correctSense: { include: { words: true, synsets: true, casedwords: true } },
+        selectedSense: { include: { words: true, synsets: true, casedwords: true } },
+      },
+    }),
+  ]);
 
   return {
     finalScore,
@@ -1120,10 +1201,29 @@ async function buildGameResults(gameId: number): Promise<CompleteGameResult> {
     correctWords: game.correctWords,
     wordsCompleted: game.wordsCompleted,
     totalWords: game.totalWords,
-    strikes: Math.min(game.wordsCompleted - game.correctWords, MAX_STRIKES),
+    strikes: strikesOf(game),
     reason: (game.failReason as CompleteReason) || 'completed',
-    totalPointsAllTime,
+    bestStreak: game.best_streak,
+    missedWords: missed.map(row => ({
+      word: displayWord(row.correctSense),
+      posName: getPosName(row.correctSense.synsets.pos),
+      definition: row.correctSense.synsets.definition,
+      chosenDefinition: row.selectedSense?.synsets.definition,
+      chosenWord: row.selectedSense ? displayWord(row.selectedSense) : undefined,
+    })),
+    totalPointsAllTime: game.userID ? user?.total_points_all_time || 0 : undefined,
   };
+}
+
+/** A sense's word as shown to players: the capitalised form for names. */
+function displayWord(sense: {
+  casedwordid: number | null;
+  casedwords: { cased: string } | null;
+  words: { lemma: string };
+}): string {
+  return sense.casedwordid && sense.casedwordid > 0 && sense.casedwords?.cased
+    ? sense.casedwords.cased
+    : sense.words.lemma;
 }
 
 /**
@@ -1206,19 +1306,21 @@ export async function fetchNextBatch(
     select: { senseid: true },
   });
 
-  // Get difficulty preset to maintain consistency
-  const preset = await prisma.game_difficulty_presets.findUnique({
-    where: { name: game.difficulty },
-  });
-
-  if (!preset) {
-    throw new GameError(400, `Invalid difficulty: ${game.difficulty}`);
+  // The game's own band: fixed for a chosen difficulty, wherever the player
+  // has got to for an adaptive one. Games started before bands were kept on
+  // the game fall back to their preset.
+  let band = game.band;
+  if (band === null) {
+    const preset = await prisma.game_difficulty_presets.findUnique({
+      where: { name: game.difficulty },
+    });
+    band = preset?.difficultyBand ?? DEFAULT_BAND;
   }
 
   const words = await generateWords(
     batchSize,
     game.userID,
-    preset.difficultyBand,
+    clampBand(band),
     usedHistory.map(h => h.senseid)
   );
 

@@ -76,6 +76,55 @@
   opacity: 0.6;
 }
 
+/* Once the entries are revealed the definitions are there to be read, not
+   picked: full strength, ordinary cursor */
+.definition-button.disabled.revealed,
+.definition-button.disabled.correct,
+.definition-button.disabled.incorrect {
+  cursor: default;
+  opacity: 1;
+}
+
+/* Right and wrong are marked with a symbol as well as a colour */
+.answer-mark {
+  font-family: var(--font-secondary);
+  font-weight: var(--font-weight-bold);
+  margin-right: 0.5em;
+}
+
+/* The entry for the word that was asked: example sentences and synonyms */
+.entry-examples,
+.entry-synonyms {
+  display: block;
+  margin-top: 0.5em;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+}
+
+.entry-example {
+  display: block;
+  font-style: italic;
+}
+
+.entry-example::before {
+  content: '\201C';
+}
+
+.entry-example::after {
+  content: '\201D';
+}
+
+.entry-example strong {
+  font-weight: var(--font-weight-bold);
+}
+
+.entry-label {
+  font-size: var(--font-size-sm);
+  font-style: italic;
+  letter-spacing: var(--letter-spacing-wide);
+  margin-right: 0.25em;
+}
+
 /* Picked, and waiting for the server to say whether it was right */
 .definition-button.selected {
   background-color: rgba(0, 0, 0, 0.06);
