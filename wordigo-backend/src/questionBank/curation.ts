@@ -194,27 +194,21 @@ export function distractorRejection(check: DistractorCheck): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// Optional collections: named people and places
+// Named people and places
 // ---------------------------------------------------------------------------
 
 /**
- * Which pool a question belongs to. 'general' is ordinary vocabulary and is
- * what every game uses. The others are extras a player can opt into; they are
- * never mixed in by default.
+ * How a question was built. 'general' is ordinary vocabulary; 'people' and
+ * 'places' are proper names, which need their own curation rules and their
+ * own kind of wrong answers. It is a label for building the bank only: games
+ * draw on all of them alike, and a player's Word Categories decide what
+ * appears (people are in noun.person, places in noun.location and noun.object).
  */
 export type Collection = 'general' | 'people' | 'places';
 
 export const DEFAULT_COLLECTION: Collection = 'general';
 export const OPTIONAL_COLLECTIONS: Collection[] = ['people', 'places'];
-
-/** Keep only collection names that exist and are optional (input comes from the client). */
-export function sanitizeExtraCollections(value: unknown): Collection[] {
-  if (!Array.isArray(value)) return [];
-  const allowed = new Set<string>(OPTIONAL_COLLECTIONS);
-  return Array.from(new Set(
-    value.filter((name): name is Collection => typeof name === 'string' && allowed.has(name))
-  ));
-}
+export const ALL_COLLECTIONS: Collection[] = [DEFAULT_COLLECTION, ...OPTIONAL_COLLECTIONS];
 
 export const MAX_PROPER_DEFINITION_LENGTH = 220;
 const MAX_PROPER_NAME_WORDS = 4;
@@ -247,7 +241,7 @@ export interface ProperNounCandidate {
 }
 
 /**
- * Which optional collection a named entity belongs to, or null if none.
+ * Which kind of name question a named entity makes ('people' or 'places'), or null if neither.
  *
  * People are historical persons: WordNet gives their dates, which separates
  * them from deities and fictional characters in the same domain.

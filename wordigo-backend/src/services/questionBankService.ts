@@ -17,10 +17,8 @@
 
 import prisma from '../utils/prisma';
 import type { BankOption } from '../questionBank/generator';
-import { DEFAULT_COLLECTION, sanitizeExtraCollections } from '../questionBank/curation';
+import { ALL_COLLECTIONS } from '../questionBank/curation';
 import { drawFromPool, DISTRACTORS_PER_QUESTION } from '../questionBank/draw';
-
-export { sanitizeExtraCollections };
 
 export interface BankQuestionRequest {
   /** Difficulty band 1-5 */
@@ -28,14 +26,9 @@ export interface BankQuestionRequest {
   count: number;
   /** Senses already used in this game */
   excludeSenseIds?: number[];
-  /**
-   * Optional collections to mix in ('people', 'places'). Ordinary vocabulary
-   * is always included; these are only added when the player asked for them.
-   */
-  extraCollections?: string[];
-  /** Only ordinary words from one of these lexical domains */
+  /** Only words from one of these lexical domains (the player's Word Categories) */
   lexdomainIds?: number[];
-  /** Only ordinary words up to this many letters */
+  /** Only words up to this many letters */
   maxWordLength?: number;
   questionType?: string;
 }
@@ -63,11 +56,6 @@ interface OptionRow {
   senseid: number;
   payload: BankOption;
 }
-
-// With extras switched on, ordinary words still make up most of a game:
-// each extra collection gets one share to ordinary vocabulary's three.
-const DEFAULT_COLLECTION_WEIGHT = 3;
-const EXTRA_COLLECTION_WEIGHT = 1;
 
 // After a failed read (typically: the tables have not been created yet),
 // don't try again on every request
@@ -215,18 +203,12 @@ async function fetchOptions(senseIds: number[]): Promise<Map<number, BankOption>
 }
 
 /** Which collection each of `points` random picks should come from. */
-function assignCollections(extraCollections: string[], points: number): string[] {
-  const weighted: string[] = Array(DEFAULT_COLLECTION_WEIGHT).fill(DEFAULT_COLLECTION);
-  for (const name of extraCollections) {
-    for (let i = 0; i < EXTRA_COLLECTION_WEIGHT; i++) weighted.push(name);
-  }
-
-  return Array.from({ length: points }, () => weighted[Math.floor(Math.random() * weighted.length)]);
-}
-
 /**
  * The WHERE conditions for a request, appending their values to `params`.
- * The collection itself is matched by the caller.
+ *
+ * Names of people and places are questions like any other: they belong to a
+ * lexical domain, so a player's Word Categories include or exclude them the
+ * same way they do ordinary words.
  */
 function buildFilters(request: BankQuestionRequest, params: unknown[], excludeSenseIds: number[]): string {
   const add = (value: unknown) => {
@@ -242,17 +224,12 @@ function buildFilters(request: BankQuestionRequest, params: unknown[], excludeSe
     sql += ` AND senseid <> ALL(${add(excludeSenseIds)}::int[])`;
   }
 
-  // A player's category and word-length preferences describe ordinary
-  // vocabulary; they don't apply to names of people and places
-  const generalOnly: string[] = [];
   if (request.lexdomainIds && request.lexdomainIds.length > 0) {
-    generalOnly.push(`lexdomainid = ANY(${add(request.lexdomainIds)}::int[])`);
+    sql += ` AND lexdomainid = ANY(${add(request.lexdomainIds)}::int[])`;
   }
+
   if (request.maxWordLength) {
-    generalOnly.push(`word_length <= ${add(request.maxWordLength)}`);
-  }
-  if (generalOnly.length > 0) {
-    sql += ` AND (collection <> ${add(DEFAULT_COLLECTION)} OR (${generalOnly.join(' AND ')}))`;
+    sql += ` AND word_length <= ${add(request.maxWordLength)}`;
   }
 
   return sql;
@@ -262,26 +239,32 @@ const QUESTION_COLUMNS = 'senseid, distractor_sense_ids, distractor_strategies';
 
 /**
  * One question per random point: for each point, the first matching row at or
- * after it in rand_key order, within that point's collection. Each is an
- * index seek, so the cost does not grow with the size of the bank.
+ * after it in rand_key order.
+ *
+ * The table's index leads with `collection` (a label for how a question was
+ * built, which nothing here cares about), so the seek is done once per
+ * collection and the nearest of the results is kept. Each seek uses the
+ * index, so the cost does not grow with the size of the bank.
  */
 async function pickAtRandomPoints(request: BankQuestionRequest, points: number): Promise<QuestionRow[]> {
   const params: unknown[] = [
     Array.from({ length: points }, () => Math.random()),
-    assignCollections(sanitizeExtraCollections(request.extraCollections), points),
+    ALL_COLLECTIONS,
   ];
   const filters = buildFilters(request, params, request.excludeSenseIds || []);
 
   return prisma.$queryRawUnsafe<QuestionRow[]>(
-    `SELECT q.*
-     FROM unnest($1::float8[], $2::text[]) AS point(r, collection)
+    `SELECT DISTINCT ON (point.n) ${QUESTION_COLUMNS}
+     FROM unnest($1::float8[]) WITH ORDINALITY AS point(r, n)
+     CROSS JOIN unnest($2::text[]) AS built(collection)
      CROSS JOIN LATERAL (
-       SELECT ${QUESTION_COLUMNS}
+       SELECT ${QUESTION_COLUMNS}, rand_key
        FROM wordigo_questions
-       WHERE ${filters} AND collection = point.collection AND rand_key >= point.r
+       WHERE ${filters} AND collection = built.collection AND rand_key >= point.r
        ORDER BY rand_key
        LIMIT 1
-     ) q`,
+     ) q
+     ORDER BY point.n, q.rand_key`,
     ...params
   );
 }
@@ -292,14 +275,12 @@ async function pickAtRandomPoints(request: BankQuestionRequest, points: number):
 async function pickInOrder(request: BankQuestionRequest, alreadyChosen: number[], limit: number): Promise<QuestionRow[]> {
   const params: unknown[] = [];
   const filters = buildFilters(request, params, [...(request.excludeSenseIds || []), ...alreadyChosen]);
-  params.push([DEFAULT_COLLECTION, ...sanitizeExtraCollections(request.extraCollections)]);
-  const collectionsParam = `$${params.length}`;
   params.push(limit);
 
   return prisma.$queryRawUnsafe<QuestionRow[]>(
     `SELECT ${QUESTION_COLUMNS}
      FROM wordigo_questions
-     WHERE ${filters} AND collection = ANY(${collectionsParam}::text[])
+     WHERE ${filters}
      ORDER BY rand_key
      LIMIT $${params.length}`,
     ...params

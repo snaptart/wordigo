@@ -11,8 +11,9 @@
  * time (see draw.ts). Each option (a word with its definition) is stored
  * once and shared by every question that uses it.
  *
- * Questions belong to a collection. 'general' is ordinary vocabulary and is
- * what every game uses; 'people' and 'places' are optional extras.
+ * Questions carry a collection label saying how they were built: 'general'
+ * is ordinary vocabulary, 'people' and 'places' are proper names. Games draw
+ * on all of them; a player's Word Categories decide what appears.
  */
 
 import { Lexicon, LexSense, LexSynset } from './lexicon';
@@ -72,7 +73,7 @@ export interface GenerationReport {
   optionsBuilt: number;
   /** How many senses each curation rule removed from the general collection */
   rejectedByReason: Record<string, number>;
-  /** How many named entities each rule removed from the optional collections */
+  /** How many named entities each rule kept out of the people and places questions */
   properNounsRejectedByReason: Record<string, number>;
   /** Eligible words dropped because three fair wrong answers could not be found */
   droppedForLackOfDistractors: number;
