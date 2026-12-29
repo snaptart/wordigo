@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { useGame, type GameMode } from '../hooks/useGame';
+import { useGame, hasNoHints, type GameMode } from '../hooks/useGame';
 import { useAuth } from '../hooks/useAuth';
 import { useCountdown, formatClock } from '../hooks/useCountdown';
 import { getCurrentUser } from '../services/api';
@@ -45,6 +45,8 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
   const { user, isGuest } = useAuth();
   const userId = user?.id;
   const isDaily = mode === 'daily';
+  const isPlacement = mode === 'placement';
+  const noHints = hasNoHints(mode);
 
   const {
     currentWord,
@@ -73,6 +75,7 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
     divulge,
     endRun,
     timeUp,
+    settleRisk,
   } = useGame();
 
   const [allTimeScore, setAllTimeScore] = useState<number>(0);
@@ -156,6 +159,10 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
       return;
     }
 
+    // The last word of placement or a pack: stay on it, as after any answer,
+    // until the player moves on to the results
+    if (result.endedBy === 'completed' && !isTimed) return;
+
     // Time ran out, or that was the last word of the daily challenge. An
     // answer that counted is shown for a moment before the results.
     const results = result.gameResults;
@@ -188,7 +195,7 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
   // tap cannot end a long run
   const handleEndRunClick = () => {
     const answered = wordNumber - 1 + (showResult ? 1 : 0);
-    if ((answered === 0 && !isDaily) || isRunOver || timeIsUp) {
+    if ((answered === 0 && !isDaily && !isPlacement) || isRunOver || timeIsUp) {
       void finishRun();
     } else {
       setConfirmingEnd(true);
@@ -198,12 +205,18 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
   // Keyboard play: 1-4 pick a definition, Enter or Space moves on, W winnows,
   // D divulges, Esc ends the run. The handlers change on every render, so the
   // listener reads the latest ones through a ref.
-  const keyActions = useRef({ handleAnswer, handleNext, handleEndRunClick, winnow, divulge });
-  const keyState = useRef({ showResult, confirmingEnd, winnowedIndices, optionCount: 0 });
+  const keyActions = useRef({ handleAnswer, handleNext, handleEndRunClick, winnow, divulge, settleRisk });
+  const keyState = useRef({ showResult, confirmingEnd, winnowedIndices, optionCount: 0, riskOffered: false });
 
   useEffect(() => {
-    keyActions.current = { handleAnswer, handleNext, handleEndRunClick, winnow, divulge };
-    keyState.current = { showResult, confirmingEnd, winnowedIndices, optionCount: currentWord?.definitions.length ?? 0 };
+    keyActions.current = { handleAnswer, handleNext, handleEndRunClick, winnow, divulge, settleRisk };
+    keyState.current = {
+      showResult,
+      confirmingEnd,
+      winnowedIndices,
+      optionCount: currentWord?.definitions.length ?? 0,
+      riskOffered: !!currentWord?.risk && !currentWord.risk.taken,
+    };
   });
 
   useEffect(() => {
@@ -219,6 +232,20 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
       const actions = keyActions.current;
       const state = keyState.current;
       const key = event.key.toLowerCase();
+
+      // A risk word on offer: T (or Enter) takes it, P passes
+      if (state.riskOffered) {
+        if (key === 't' || (key === 'enter' && !onButton)) {
+          event.preventDefault();
+          void actions.settleRisk(true);
+        } else if (key === 'p') {
+          void actions.settleRisk(false);
+        } else if (key === 'escape') {
+          if (state.confirmingEnd) setConfirmingEnd(false);
+          else actions.handleEndRunClick();
+        }
+        return;
+      }
 
       if (key >= '1' && key <= '9') {
         const index = Number(key) - 1;
@@ -271,7 +298,10 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
   const showsWords = optionsAreWords(currentWord.type);
   const endQuestion = isDaily
     ? `end today's challenge with ${sessionScore} pts? there is no second go`
-    : `end run and bank ${sessionScore} pts?`;
+    : isPlacement
+      ? 'skip the rest? your level will not be set'
+      : `end run and bank ${sessionScore} pts?`;
+  const riskOffer = currentWord.risk && !currentWord.risk.taken ? currentWord.risk : null;
 
   return (
     <div className="app">
@@ -289,7 +319,7 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
             </div>
           ) : (
             <button className="end-run-button" onClick={handleEndRunClick} disabled={isExiting}>
-              end run
+              {isPlacement ? 'skip' : 'end run'}
             </button>
           )}
         </div>
@@ -308,8 +338,11 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
               answeredCorrectly ? (
                 <div className="points-earned-header">
                   +{lastPoints} pts
+                  {currentWord.risk && <span className="streak-note"> · risk ×{currentWord.risk.multiplier}</span>}
                   {streak > 1 && <span className="streak-note"> · {streak} in a row</span>}
                 </div>
+              ) : isPlacement ? (
+                <div className="points-earned-header points-missed">not this one</div>
               ) : (
                 <div className="points-earned-header points-missed">
                   strike {strikes} of {MAX_STRIKES}
@@ -326,6 +359,27 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
       </header>
 
       <div className="game-container">
+        {riskOffer ? (
+          // A risk word: nothing of the question is here yet. The server sends it only if the risk is taken.
+          <div className="risk-offer" key={`risk-${currentWord.historyId}`} role="group" aria-labelledby="risk-title">
+            <div className="word-display">
+              <div className="word-headword-line">
+                <span className="word-text" id="risk-title">risk</span>
+                <span className="word-pronunciation">/ˈrɪsk/</span>
+                <span className="word-pos">noun</span>
+              </div>
+            </div>
+            <p className="risk-definition">
+              : a harder word (level {currentWord.band}) for {riskOffer.multiplier === 3 ? 'triple' : `${riskOffer.multiplier} times the`} points.
+              A wrong answer is a strike, as usual. Passing costs nothing.
+            </p>
+            <div className="risk-choices">
+              <button className="text-button is-primary" onClick={() => void settleRisk(true)}>take the risk</button>
+              <button className="text-button" onClick={() => void settleRisk(false)}>pass</button>
+            </div>
+            {answerError && <p className="answer-error" role="alert">{answerError}</p>}
+          </div>
+        ) : (
         <div key={currentWord.historyId}>
           {currentWord.type === QUESTION_TYPE_WORD ? (
             // "Which word is this?": the definition is the question
@@ -380,12 +434,13 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
               <div className="next-word-container">
                 {struckOut && <span className="run-over-note">that was your third strike</span>}
                 <button onClick={handleNext} className="next-word-button" disabled={isExiting}>
-                  {isRunOver ? 'see results →' : 'next word →'}
+                  {isRunOver ? (isPlacement ? 'see your level →' : 'see results →') : 'next word →'}
                 </button>
               </div>
             )}
           </div>
         </div>
+        )}
       </div>
 
       <StrikeCounter
@@ -394,16 +449,17 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
         currentWord={wordNumber}
         totalWords={totalWords ?? undefined}
         divulged={divulgedEarly}
-        // The daily challenge is played on the same terms by everyone: no hints
-        onDivulge={isDaily ? undefined : divulge}
-        divulgeDisabled={divulgedEarly || selectedDefinition !== null || timeIsUp}
-        onWinnow={isDaily ? undefined : winnow}
-        winnowDisabled={winnowedIndices.length >= 3 || selectedDefinition !== null || hintsRemaining === 0 || divulgedEarly || timeIsUp}
+        // The daily challenge is played on the same terms by everyone, and placement is a measurement: no hints
+        onDivulge={noHints ? undefined : divulge}
+        divulgeDisabled={divulgedEarly || selectedDefinition !== null || timeIsUp || !!riskOffer}
+        onWinnow={noHints ? undefined : winnow}
+        winnowDisabled={winnowedIndices.length >= 3 || selectedDefinition !== null || hintsRemaining === 0 || divulgedEarly || timeIsUp || !!riskOffer}
+        showStrikes={!isPlacement}
       />
 
       {/* Shown once per device: what the score, the buttons and the dots mean.
           Not against the clock: the sprint and daily pages explain those first. */}
-      {!isTimed && <GameHints isGuest={isGuest} />}
+      {!isTimed && !isPlacement && <GameHints isGuest={isGuest} />}
     </div>
   );
 }

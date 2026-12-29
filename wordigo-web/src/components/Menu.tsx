@@ -11,6 +11,7 @@ interface MenuProps {
 /** Every page the menu leads to, in order. Defined once, here. */
 const MENU_ITEMS: Array<{ label: string; path: string; needsAccount?: boolean }> = [
   { label: 'pro·file', path: '/profile', needsAccount: true },
+  { label: 'lex·i·con', path: '/lexicon' },
   { label: 'game his·to·ry', path: '/history', needsAccount: true },
   { label: 'word look·up', path: '/lookup' },
   { label: 'set·tings', path: '/settings' },

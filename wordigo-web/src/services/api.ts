@@ -11,7 +11,13 @@ import type {
   FetchNextBatchResponse,
   GameHistoryResponse,
   DailyStatus,
-  Leaderboard
+  Leaderboard,
+  PreloadedWord,
+  LexiconPage,
+  VocabularyReport,
+  BandRecord,
+  Rank,
+  PackSummary
 } from '../types/index';
 
 const API_URL = import.meta.env.VITE_API_URL || '/api';
@@ -151,6 +157,8 @@ export interface NewGameOptions extends DeviceGameOptions {
   difficulty?: string;
   /** How long a sprint lasts, in seconds */
   durationSeconds?: number;
+  /** Which pack, for a pack run */
+  packKey?: string;
 }
 
 /** Start a game. The server attributes it to the logged-in user, if any. */
@@ -233,12 +241,70 @@ export const completeGame = async (data: {
   return response.data.data;
 };
 
+/**
+ * A risk word: take it (the reply carries the question) or pass on it (the
+ * reply carries nothing, and the word is gone at no cost).
+ */
+export const decideRisk = async (data: {
+  gameId: number;
+  historyId: number;
+  accept: boolean;
+}): Promise<PreloadedWord | null> => {
+  const response = await api.post('/game/risk', data);
+  return response.data.data.word ?? null;
+};
+
 export const fetchNextBatch = async (data: {
   gameId: number;
   batchSize?: number;
 }): Promise<FetchNextBatchResponse> => {
   const response = await api.post('/game/fetch-next-batch', data);
   return response.data.data;
+};
+
+// The lexicon, vocabulary, ranks and packs
+
+/** A page of the logged-in player's lexicon: every word they have met, latest first. */
+export const getLexicon = async (filter: string, page: number, limit: number): Promise<LexiconPage> => {
+  const response = await api.get('/lexicon', { params: { filter, page, limit } });
+  return response.data.data;
+};
+
+/**
+ * The estimated vocabulary. An account's is worked out from the server's
+ * record; a guest sends how they have done at each band from their device.
+ */
+export const estimateVocabulary = async (bands: BandRecord[] = []): Promise<VocabularyReport> => {
+  const response = await api.post('/vocabulary/estimate', { bands });
+  return response.data.data;
+};
+
+/** Whether the logged-in player has never answered a word, and so can be offered placement. */
+export const getPlacementStatus = async (): Promise<boolean> => {
+  const response = await api.get('/placement');
+  return response.data.data.needed === true;
+};
+
+let ranksRequest: Promise<Rank[]> | null = null;
+
+/** The ladder of ranks, lowest first. Asked once per visit. */
+export const getRanks = (): Promise<Rank[]> => {
+  if (!ranksRequest) {
+    ranksRequest = api
+      .get('/ranks')
+      .then(response => (response.data?.data?.ranks ?? []) as Rank[])
+      .catch(() => {
+        ranksRequest = null;
+        return [] as Rank[];
+      });
+  }
+  return ranksRequest;
+};
+
+/** The packs and themed runs that can be started. */
+export const getPacks = async (): Promise<PackSummary[]> => {
+  const response = await api.get('/packs');
+  return response.data.data.packs ?? [];
 };
 
 // The daily challenge

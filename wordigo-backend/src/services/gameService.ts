@@ -43,6 +43,10 @@ import {
 } from '../game/clock';
 import { utcDateKey, dateFromKey } from '../game/daily';
 import { planQuestionMix, interleave } from '../game/mix';
+import { PLACEMENT_BANDS, placementBand } from '../game/placement';
+import { answerSequence } from './dailyService';
+import { findPack, MIN_PACK_WORDS, PACK_RUN_LENGTH } from '../packs';
+import { getPackSenseIds } from './packService';
 import {
   QUESTION_TYPE_DEFINITION,
   QUESTION_TYPE_WORD,
@@ -389,6 +393,39 @@ export interface ClientWord {
   timer: number;
   /** The word's difficulty band (1-5): what a right answer is scored at */
   band: number;
+  /**
+   * A risk word: a harder word offered for `multiplier` times the points. Until
+   * it is taken (POST /game/risk) nothing of the question is sent: no word,
+   * no options. Passing on it removes it at no cost.
+   */
+  risk?: { multiplier: number; taken: boolean };
+}
+
+/** A risk word is worth this many times its points. */
+const RISK_MULTIPLIER = 3;
+
+/** How likely a batch of an endless run is to hold a risk word. */
+const RISK_CHANCE = 0.5;
+
+/** A risk word never comes before this many ordinary words in its batch. */
+const RISK_NOT_BEFORE = 3;
+
+const RISK_OFFERED = 'offered';
+const RISK_TAKEN = 'taken';
+
+/** A risk word as the browser first gets it: the offer, and nothing of the question. */
+function riskOffer(historyId: number, band: number, multiplier: number): ClientWord {
+  return { historyId, type: QUESTION_TYPE_DEFINITION, word: '', definitions: [], timer: 0, band, risk: { multiplier, taken: false } };
+}
+
+/** The games whose words are all issued at the start: no more are fetched, and the last one ends the game. */
+function hasFixedWords(mode: string): boolean {
+  return mode === 'daily' || mode === 'placement' || mode === 'pack';
+}
+
+/** The games everyone plays on the same terms: no hints, and none earned. */
+function hasNoHints(mode: string): boolean {
+  return mode === 'daily' || mode === 'placement';
 }
 
 /** The band a question is scored at: its own, whichever way it was made. */
@@ -460,6 +497,11 @@ function layOutQuestion(question: {
 }
 
 function toClientWord(word: PlayableWord, historyId: number): ClientWord {
+  // A risk word goes out as an offer; the question follows if it is taken
+  if ('risk' in word && word.risk) {
+    return riskOffer(historyId, bandOf(word), word.risk.multiplier);
+  }
+
   const facts = new Map<number, OptionFacts>();
   const remember = (option: { senseid: number; word: string; pos?: string; posName?: string; pronunciation?: PronunciationData }, definition: string) => {
     facts.set(option.senseid, { word: option.word, definition, pos: option.pos, posName: option.posName, pronunciation: option.pronunciation });
@@ -510,12 +552,16 @@ function storedDisplayOrder(record: IssuedOptions): number[] {
  * Most are the classic question; some are of the other types (game/mix.ts).
  * If the bank has none of a type for this player, classic questions take
  * their place.
+ *
+ * With `risk` (endless runs), a batch may also hold one word from the band
+ * above, offered for triple points.
  */
 async function generateWords(
   count: number,
   player: { userId: number | null; deviceSelection?: ResolvedWordSelection | null },
   band: number,
-  excludeSenseIds: Iterable<number> = []
+  excludeSenseIds: Iterable<number> = [],
+  options: { risk?: boolean } = {}
 ): Promise<PlayableWord[]> {
   // Word Categories and word length: an account's are saved on the server and
   // resolved once for the whole batch; a guest's came from their device when
@@ -542,8 +588,11 @@ async function generateWords(
   // Ask for a full batch of classic questions and for the other types at the
   // same time; the classic ones not needed are simply not used
   const plan = Array.from(planQuestionMix(count, band));
-  const [banked, ...typed] = await Promise.all([
+  // A risk word is one from the band above; at the top band there is nothing harder to offer
+  const wantRisk = !!options.risk && band < 5 && count > RISK_NOT_BEFORE && Math.random() < RISK_CHANCE;
+  const [banked, harder, ...typed] = await Promise.all([
     getBankQuestions({ ...request, count }),
+    wantRisk ? getBankQuestions({ ...request, band: band + 1, count: 1 }) : Promise.resolve([]),
     ...plan.map(([questionType, wanted]) => getBankQuestions({ ...request, count: wanted, questionType })),
   ]);
 
@@ -565,6 +614,15 @@ async function generateWords(
   }
 
   const words: PlayableWord[] = interleave(classic, extras);
+
+  // The risk word takes the place of an ordinary one, somewhere after the first few
+  const riskWord = harder[0];
+  if (riskWord && !used.has(riskWord.correctWord.senseid) && words.length > RISK_NOT_BEFORE) {
+    used.add(riskWord.correctWord.senseid);
+    riskWord.risk = { multiplier: RISK_MULTIPLIER };
+    const position = RISK_NOT_BEFORE + Math.floor(Math.random() * (words.length - RISK_NOT_BEFORE));
+    words.splice(position, 1, riskWord);
+  }
 
   // Build the rest live. Questions are built concurrently: each one needs
   // several database round trips, and building them one after another was
@@ -632,6 +690,8 @@ async function issueWords(
         band: bandOf(word),
         questionType: typeOf(word),
         promptSenseId: subject !== word.correctWord.senseid ? subject : null,
+        multiplier: 'risk' in word && word.risk ? word.risk.multiplier : 1,
+        riskState: 'risk' in word && word.risk ? RISK_OFFERED : null,
         userID: game.userID,
         phpSessionID: game.phpSessionID,
         wordigoTts: game.timeLimit,
@@ -668,6 +728,8 @@ interface StartGameParams {
   startBand?: unknown;
   /** Sprint only: how long the game lasts, in seconds (see game/clock.ts) */
   durationSeconds?: unknown;
+  /** Pack only: which pack (see src/packs) */
+  packKey?: unknown;
 }
 
 interface StartGameResult {
@@ -752,6 +814,14 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
     return startDailyGame(params);
   }
 
+  if (mode === 'placement') {
+    return startPlacementGame(params);
+  }
+
+  if (mode === 'pack') {
+    return startPackGame(params);
+  }
+
   // A sprint lasts one of the lengths on offer; asking for any other is an error
   let duration: number | null = null;
   if (mode === 'sprint') {
@@ -823,7 +893,8 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
       },
     }),
     // Don't let a word failure reject before the game row exists; handle it below
-    generateWords(START_BATCH_SIZE, { userId, deviceSelection }, band).catch((error: unknown) => error as Error),
+    generateWords(START_BATCH_SIZE, { userId, deviceSelection }, band, [], { risk: mode === 'endless' })
+      .catch((error: unknown) => error as Error),
   ]);
 
   if (words instanceof Error) {
@@ -937,6 +1008,150 @@ async function startDailyGame(params: StartGameParams): Promise<StartGameResult>
 }
 
 /**
+ * Start a game whose words are all chosen up front (placement, a pack).
+ */
+async function startFixedGame(
+  params: StartGameParams,
+  setup: { mode: GameMode; label: string; questions: PlayableWord[]; packKey?: string; hints: boolean }
+): Promise<StartGameResult> {
+  const userId = await existingAccountId(params.userId);
+
+  // One open run per mode: an earlier one is closed and its score banked
+  await closeEarlierRuns({ userId: userId ?? undefined, sessionId: params.sessionId }, setup.mode);
+
+  const hints = setup.hints && userId ? MAX_HINTS : 0;
+  const game = await prisma.wordigo_games.create({
+    data: {
+      userID: userId,
+      phpSessionID: params.sessionId,
+      difficulty: setup.label,
+      mode: setup.mode,
+      pack_key: setup.packKey ?? null,
+      totalWords: setup.questions.length,
+      timeLimit: 0,
+      timerEnabled: false,
+      wordsCompleted: 0,
+      correctWords: 0,
+      gameStatus: 'in_progress',
+      hints_remaining: hints,
+      band: DEFAULT_BAND,
+      adaptive: false,
+    },
+  });
+
+  let issuedWords: ClientWord[];
+  try {
+    issuedWords = await issueWords(game, setup.questions);
+  } catch (error) {
+    await prisma.wordigo_games.delete({ where: { id: game.id } }).catch(() => undefined);
+    throw error;
+  }
+
+  return {
+    gameId: game.id,
+    mode: setup.mode,
+    difficulty: setup.label,
+    totalWords: issuedWords.length,
+    timeLimit: 0,
+    timerEnabled: false,
+    hintsRemaining: hints,
+    band: DEFAULT_BAND,
+    adaptive: false,
+    endsAt: null,
+    serverNow: new Date().toISOString(),
+    words: issuedWords,
+  };
+}
+
+/**
+ * Start placement: one classic question from each band, easiest first (see
+ * game/placement.ts). It uses the default mix of words whatever the player's
+ * settings, so the level it finds means the same for everyone.
+ */
+async function startPlacementGame(params: StartGameParams): Promise<StartGameResult> {
+  const questions = await Promise.all(PLACEMENT_BANDS.map(async (band): Promise<PlayableWord> => {
+    const [banked] = await getBankQuestions({ band, count: 1 });
+    return banked ?? buildLiveQuestion({ difficultyBand: band, wordLengthFilter: 'all', allowObscureWords: true });
+  }));
+
+  return startFixedGame(params, { mode: 'placement', label: 'placement', questions, hints: false });
+}
+
+/**
+ * Start a run through a pack: up to PACK_RUN_LENGTH of its words, easiest
+ * first, as classic questions. Three strikes end it, as in an endless run;
+ * so does answering its last word.
+ */
+async function startPackGame(params: StartGameParams): Promise<StartGameResult> {
+  const pack = findPack(params.packKey);
+  if (!pack) {
+    throw new GameError(400, 'There is no such pack');
+  }
+
+  const senseIds = await getPackSenseIds(pack.key);
+  if (senseIds.length < MIN_PACK_WORDS) {
+    throw new GameError(503, 'That pack is not available right now.');
+  }
+
+  const questions = await getBankQuestions({ count: Math.min(PACK_RUN_LENGTH, senseIds.length), onlySenseIds: senseIds });
+  if (questions.length === 0) {
+    throw new GameError(503, 'That pack is not available right now.');
+  }
+  questions.sort((a, b) => a.band - b.band);
+
+  return startFixedGame(params, { mode: 'pack', label: 'pack', questions, packKey: pack.key, hints: true });
+}
+
+/**
+ * A risk word: take it or pass.
+ *
+ * Taking it sends the question, to be answered like any other for
+ * `multiplier` times the points (and a strike if wrong). Passing removes it
+ * from the game at no cost.
+ */
+export async function decideRisk(
+  params: WordRequest & { accept: boolean },
+  caller: GameCaller
+): Promise<{ word: ClientWord | null }> {
+  const { game, record } = await loadGameAndWord(params, caller);
+
+  if (game.gameStatus !== 'in_progress') {
+    throw new GameError(409, 'This game is already finished');
+  }
+
+  if (!record) {
+    throw new GameError(404, 'That word is not part of this game');
+  }
+
+  if (record.riskState !== RISK_OFFERED || record.senseidSelected !== null) {
+    throw new GameError(409, 'That word is not on offer');
+  }
+
+  if (!params.accept) {
+    // Only if it is still on offer: a second request cannot remove a word that was taken
+    const removed = await prisma.wordigo_history.deleteMany({
+      where: { wordigoHistoryID: record.wordigoHistoryID, riskState: RISK_OFFERED, senseidSelected: null },
+    });
+    if (removed.count > 0) {
+      await prisma.wordigo_games.update({ where: { id: game.id }, data: { totalWords: { decrement: 1 } } });
+    }
+    return { word: null };
+  }
+
+  await prisma.wordigo_history.updateMany({
+    where: { wordigoHistoryID: record.wordigoHistoryID, riskState: RISK_OFFERED },
+    data: { riskState: RISK_TAKEN },
+  });
+
+  const [word] = await rebuildClientWords([{ ...record, riskState: RISK_TAKEN }]);
+  if (!word) {
+    throw new GameError(404, 'That word is no longer in the dictionary');
+  }
+
+  return { word };
+}
+
+/**
  * RESUMING A RUN
  *
  * A run stays open until it is ended (three strikes, "end run", time up), so
@@ -946,9 +1161,15 @@ async function startDailyGame(params: StartGameParams): Promise<StartGameResult>
  * closes the earlier one and banks its score.
  */
 
-/** endless: no clock. sprint: against the clock, the player's choice of length. daily: the same two-minute game for everyone, once a day. */
-export type GameMode = 'endless' | 'sprint' | 'daily';
-export const GAME_MODES: GameMode[] = ['endless', 'sprint', 'daily'];
+/**
+ * endless:   no clock; three strikes end it.
+ * sprint:    against the clock, the player's choice of length.
+ * daily:     the same two-minute game for everyone, once a day.
+ * placement: five words, one from each band, that set a new player's level.
+ * pack:      a run through a word list of its own (a themed run, a pack).
+ */
+export type GameMode = 'endless' | 'sprint' | 'daily' | 'placement' | 'pack';
+export const GAME_MODES: GameMode[] = ['endless', 'sprint', 'daily', 'placement', 'pack'];
 
 /** A run can be picked up again for this long after it was started. */
 const RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -1043,6 +1264,8 @@ export interface ResumableGame {
   endsAt: string | null;
   /** The server's time as this was sent */
   serverNow: string;
+  /** For a pack: which one */
+  packKey: string | null;
   /** The words issued and not yet answered, in the order to ask them */
   words: ResumedWord[];
 }
@@ -1097,6 +1320,7 @@ export async function getCurrentGame(caller: GameCaller, mode: string): Promise<
     correctWords: game.correctWords,
     endsAt: game.ends_at ? game.ends_at.toISOString() : null,
     serverNow: new Date().toISOString(),
+    packKey: game.pack_key,
     words: await rebuildClientWords(waiting),
   };
 }
@@ -1114,6 +1338,8 @@ async function rebuildClientWords(
     wordigoTts: number | null;
     questionType: string;
     promptSenseId: number | null;
+    multiplier: number;
+    riskState: string | null;
   }>
 ): Promise<ResumedWord[]> {
   if (rows.length === 0) return [];
@@ -1151,6 +1377,12 @@ async function rebuildClientWords(
 
   const words: ResumedWord[] = [];
   for (const row of rows) {
+    // A risk word not yet taken is still only an offer
+    if (row.riskState === RISK_OFFERED) {
+      words.push({ ...riskOffer(row.wordigoHistoryID, clampBand(row.band), row.multiplier), winnowed: [], divulged: false });
+      continue;
+    }
+
     const order = storedDisplayOrder(row);
     const subjectId = row.promptSenseId ?? row.senseid;
     const subject = factsOf(subjectId);
@@ -1174,6 +1406,7 @@ async function rebuildClientWords(
         subjectId,
         facts: senseId => facts.get(senseId),
       }),
+      ...(row.riskState === RISK_TAKEN && { risk: { multiplier: row.multiplier, taken: true } }),
       winnowed: removed.map(senseId => order.indexOf(senseId)).filter(index => index >= 0),
       divulged: row.divulged,
     });
@@ -1259,6 +1492,34 @@ interface SubmitWordAnswerResult {
   band: number;               // The band the game is drawing words from now
   bandChanged: boolean;       // Adaptive difficulty moved with this answer
   gameResults?: CompleteGameResult; // Present when this answer ended the game
+  /**
+   * The word the question was about, for a guest's lexicon (kept on their
+   * device). An account's lexicon is read from the server's own record.
+   */
+  entry?: LexiconEntry;
+}
+
+/** A word as the lexicon lists it. */
+export interface LexiconEntry {
+  senseId: number;
+  word: string;
+  posName?: string;
+  definition: string;
+}
+
+async function lexiconEntryOf(senseId: number): Promise<LexiconEntry | undefined> {
+  const sense = await prisma.senses.findUnique({
+    where: { senseid: senseId },
+    include: { words: true, synsets: true, casedwords: true },
+  });
+  if (!sense) return undefined;
+
+  return {
+    senseId,
+    word: displayWordOfSense(sense),
+    posName: posName(sense.synsets.pos),
+    definition: sense.synsets.definition,
+  };
 }
 
 /**
@@ -1318,6 +1579,10 @@ export async function submitWordAnswer(
     throw new GameError(404, 'That word is not part of this game');
   }
 
+  if (record.riskState === RISK_OFFERED) {
+    throw new GameError(409, 'Take the risk or pass on it first');
+  }
+
   // The answer must be one of the four options that were offered
   const order = storedDisplayOrder(record);
 
@@ -1358,7 +1623,7 @@ export async function submitWordAnswer(
         hintsRemaining: game.hints_remaining || 0,
         // Hints are earned back by players with an account, but never in the
         // daily challenge: everyone plays that on the same terms
-        isGuest: !game.userID || game.mode === 'daily',
+        isGuest: !game.userID || hasNoHints(game.mode),
         streak: game.current_streak,
         bestStreak: game.best_streak,
         sessionScore: game.session_score || 0,
@@ -1372,6 +1637,8 @@ export async function submitWordAnswer(
         divulged: record.divulged,
         hintsUsed: record.hints_used,
         wordBand,
+        // A risk word is worth more
+        multiplier: record.multiplier,
       }
     );
 
@@ -1406,7 +1673,9 @@ export async function submitWordAnswer(
     game = current;
   }
 
-  await Promise.all([
+  const [entry] = await Promise.all([
+    // A guest keeps their own list of the words they have met
+    game.userID ? Promise.resolve(undefined) : lexiconEntryOf(record.promptSenseId ?? record.senseid).catch(() => undefined),
     // The result and score for this word
     prisma.wordigo_history.update({
       where: { wordigoHistoryID: historyId },
@@ -1428,10 +1697,11 @@ export async function submitWordAnswer(
   let gameResults: CompleteGameResult | undefined;
   let endedBy: 'strikes' | 'completed' | undefined;
 
-  if (outcome.struckOut) {
+  // Placement has no strikes: missing the hard words is what it is for
+  if (outcome.struckOut && game.mode !== 'placement') {
     endedBy = 'strikes';
-  } else if (game.mode === 'daily') {
-    // The daily challenge has a fixed list of words: answering the last one ends it
+  } else if (hasFixedWords(game.mode)) {
+    // A game with a fixed list of words: answering the last one ends it
     const waiting = await prisma.wordigo_history.count({
       where: { wordigoGameID: gameId, senseidSelected: null },
     });
@@ -1457,6 +1727,7 @@ export async function submitWordAnswer(
     band: outcome.band,
     bandChanged: outcome.bandChanged,
     gameResults,
+    entry,
   };
 }
 
@@ -1527,9 +1798,13 @@ export async function winnowWord(params: WordRequest, caller: GameCaller): Promi
     throw new GameError(409, 'Time is up');
   }
 
-  // Everyone plays the daily challenge on the same terms: no hints
-  if (game.mode === 'daily') {
-    throw new GameError(409, 'The daily challenge has no hints');
+  // Everyone plays the daily challenge on the same terms, and placement is a measurement: no hints
+  if (hasNoHints(game.mode)) {
+    throw new GameError(409, 'This game has no hints');
+  }
+
+  if (record.riskState === RISK_OFFERED) {
+    throw new GameError(409, 'Take the risk or pass on it first');
   }
 
   // Take the hint from the game, if it has one. Guests never do.
@@ -1617,9 +1892,13 @@ export async function divulgeWord(params: WordRequest, caller: GameCaller): Prom
       throw new GameError(409, 'Time is up');
     }
 
-    // Everyone plays the daily challenge on the same terms: no looking first
-    if (game.mode === 'daily') {
-      throw new GameError(409, 'The daily challenge has no hints');
+    // No looking first where everyone plays on the same terms, or in placement
+    if (hasNoHints(game.mode)) {
+      throw new GameError(409, 'This game has no hints');
+    }
+
+    if (record.riskState === RISK_OFFERED) {
+      throw new GameError(409, 'Take the risk or pass on it first');
     }
 
     await prisma.wordigo_history.updateMany({
@@ -1662,6 +1941,10 @@ interface CompleteGameResult {
   totalPointsAllTime?: number;   // Only for logged-in users
   /** For the daily challenge: the result to share, and the player's place */
   daily?: { date: string; shareText: string; rank?: number };
+  /** For placement seen through to the end: the level it found */
+  placement?: { band: number };
+  /** For a pack: which one */
+  packKey?: string;
 }
 
 /** A word the player got wrong, with what it means and what they took it for. */
@@ -1742,8 +2025,17 @@ async function finalizeGame(gameId: number, requested: CompleteReason): Promise<
     },
   });
 
-  // Update all-time score for logged-in users
-  if (game.userID && finalScore > 0) {
+  // Placement sets where a player's adaptive difficulty starts, if they saw it through
+  if (game.mode === 'placement' && game.userID) {
+    const answers = await answerSequence(gameId);
+    if (answers.length >= PLACEMENT_BANDS.length) {
+      await saveAdaptiveBand(game.userID, placementBand(answers))
+        .catch(error => console.error('Error saving the placement level:', error));
+    }
+  }
+
+  // Update all-time score for logged-in users. Placement is a measurement, not a run: it earns nothing.
+  if (game.userID && finalScore > 0 && game.mode !== 'placement') {
     await prisma.users.update({
       where: { id: game.userID },
       data: {
@@ -1851,6 +2143,14 @@ async function buildGameResults(gameId: number): Promise<CompleteGameResult> {
     results.daily = { date: utcDateKey(game.challenge_date), shareText: daily.shareText, rank: daily.rank };
   }
 
+  if (game.mode === 'placement' && results.sequence.length >= PLACEMENT_BANDS.length) {
+    results.placement = { band: placementBand(results.sequence) };
+  }
+
+  if (game.pack_key) {
+    results.packKey = game.pack_key;
+  }
+
   return results;
 }
 
@@ -1929,8 +2229,8 @@ export async function fetchNextBatch(
     throw new GameError(409, 'This game is already finished');
   }
 
-  if (game.mode === 'daily') {
-    throw new GameError(409, "The daily challenge's words are fixed");
+  if (hasFixedWords(game.mode)) {
+    throw new GameError(409, "This game's words are fixed");
   }
 
   if (isTimeUp(game.ends_at, new Date())) {
@@ -1962,7 +2262,8 @@ export async function fetchNextBatch(
     },
     clampBand(band),
     // The word each question was about, which is not always its right answer
-    usedHistory.map(h => h.promptSenseId ?? h.senseid)
+    usedHistory.map(h => h.promptSenseId ?? h.senseid),
+    { risk: game.mode === 'endless' }
   );
 
   const issuedWords = await issueWords(game, words);

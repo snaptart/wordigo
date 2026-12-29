@@ -436,6 +436,8 @@ model wordigo_games {
   started_at      DateTime? @db.Timestamp(6)
   ends_at         DateTime? @db.Timestamp(6)
   challenge_date  DateTime? @db.Date
+  // Added by migrations/add_enthusiast_columns.sql
+  pack_key        String?   @db.VarChar(40)
   users           users?    @relation(fields: [userID], references: [id])
 
   @@index([createdAt], map: "wordigo_games_created_at_idx")
@@ -469,6 +471,9 @@ model wordigo_history {
   // Added by migrations/add_question_types.sql
   questionType     String    @default("definition") @map("question_type") @db.VarChar(20)
   promptSenseId    Int?      @map("prompt_senseid")
+  // Added by migrations/add_enthusiast_columns.sql
+  multiplier       Int       @default(1) @db.SmallInt
+  riskState        String?   @map("risk_state") @db.VarChar(10)
   falseSense       senses   @relation("wordigo_history_senseid_falseTosenses", fields: [senseidFalse], references: [senseid])
   correctSense     senses   @relation("wordigo_history_senseidTosenses", fields: [senseid], references: [senseid])
   selectedSense    senses?  @relation("wordigo_history_senseid_selectedTosenses", fields: [senseidSelected], references: [senseid])

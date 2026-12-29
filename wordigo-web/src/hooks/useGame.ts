@@ -1,7 +1,8 @@
 import { useState, useCallback, useRef } from 'react';
 import { GameSession } from '../game/GameSession';
 import type { AnswerResult } from '../game/GameSession';
-import { fetchNextBatch, winnowWord, divulgeWord, isGameFinishedError, errorMessage } from '../services/api';
+import { fetchNextBatch, winnowWord, divulgeWord, decideRisk, isGameFinishedError, errorMessage } from '../services/api';
+import { recordWord } from '../services/lexicon';
 import { takeGame, BATCH_SIZE, type GameOptions } from '../services/gameStart';
 import { setGuestBand } from '../services/settings';
 import { giveFeedback } from '../services/feedback';
@@ -9,13 +10,21 @@ import type { PreloadedWord, OptionDetail, CompleteGameResponse } from '../types
 
 /**
  * The kinds of game there are.
- *   endless: no clock; three strikes end it.
- *   sprint:  against the clock, for a length the player picks.
- *   daily:   the same two-minute game for everyone, once a day.
+ *   endless:   no clock; three strikes end it.
+ *   sprint:    against the clock, for a length the player picks.
+ *   daily:     the same two-minute game for everyone, once a day.
+ *   placement: five words, one from each level, that find a new player's level.
+ *   pack:      a run through a word list of its own (a themed run).
  */
-export type GameMode = 'endless' | 'sprint' | 'daily';
+export type GameMode = 'endless' | 'sprint' | 'daily' | 'placement' | 'pack';
 
-export const GAME_MODES: GameMode[] = ['endless', 'sprint', 'daily'];
+export const GAME_MODES: GameMode[] = ['endless', 'sprint', 'daily', 'placement', 'pack'];
+
+/** The games whose words all arrive at the start: no more are fetched, and the last one ends the game. */
+const hasFixedWordList = (mode: GameMode) => mode === 'daily' || mode === 'placement' || mode === 'pack';
+
+/** The games with no hints: everyone plays the daily on the same terms, and placement is a measurement. */
+export const hasNoHints = (mode: GameMode) => mode === 'daily' || mode === 'placement';
 
 const MAX_STRIKES = 3;
 
@@ -54,6 +63,8 @@ interface UseGameResult {
   endRun: () => Promise<CompleteGameResponse | null>;
   /** The clock on screen has reached zero: get the results. Null if the server could not be reached. */
   timeUp: () => Promise<CompleteGameResponse | null>;
+  /** A risk word is on offer: take it (its question appears) or pass (it is gone, at no cost) */
+  settleRisk: (accept: boolean) => Promise<void>;
 }
 
 /**
@@ -75,6 +86,8 @@ export function useGame(): UseGameResult {
   const [error, setError] = useState<string | null>(null);
   const [answerError, setAnswerError] = useState<string | null>(null);
   const [deadline, setDeadline] = useState<number | null>(null);
+  // Bumped when a risk word is taken or passed, so the screen shows what replaced it
+  const [, setRiskSettled] = useState(0);
 
   // The server owns the hint count, the streak and the score
   const [hintsRemaining, setHintsRemaining] = useState<number>(0);
@@ -95,6 +108,10 @@ export function useGame(): UseGameResult {
   const isAdaptiveGame = useRef(false);
   const isTimedGame = useRef(false);
   const hasFixedWords = useRef(false);
+  const noHints = useRef(false);
+  // Placement has no strikes: three misses do not end it
+  const noStrikeOut = useRef(false);
+  const riskInFlight = useRef(false);
 
   /** Load the entries behind a word's definitions, unless the player has moved on. */
   const loadEntries = useCallback(async (game: GameSession, word: PreloadedWord): Promise<boolean> => {
@@ -160,9 +177,11 @@ export function useGame(): UseGameResult {
       isAdaptiveGame.current = opened.adaptive;
       isGuestGame.current = !userId;
       isTimedGame.current = opened.deadline !== null;
-      hasFixedWords.current = mode === 'daily';
+      hasFixedWords.current = hasFixedWordList(mode);
+      noHints.current = hasNoHints(mode);
+      noStrikeOut.current = mode === 'placement';
       setAnsweredBefore(opened.wordsCompleted);
-      setTotalWords(mode === 'daily' ? opened.wordsCompleted + opened.words.length : null);
+      setTotalWords(hasFixedWordList(mode) ? opened.wordsCompleted + opened.words.length : null);
       setStrikes(opened.strikes);
       setHintsRemaining(opened.hintsRemaining);
       setSessionScore(opened.sessionScore);
@@ -252,6 +271,12 @@ export function useGame(): UseGameResult {
 
     giveFeedback(result.isCorrect ? 'right' : 'wrong');
 
+    // A guest's lexicon lives on the device: note the word just met. (A word
+    // whose answer was shown first is listed, but is no evidence of knowing it.)
+    if (isGuestGame.current && result.entry) {
+      recordWord(result.entry, result.isCorrect, word?.band, !divulgedEarly);
+    }
+
     // A guest's adaptive level lives on the device: remember where it has got to
     if (isGuestGame.current && isAdaptiveGame.current && result.band) {
       setGuestBand(result.band);
@@ -275,10 +300,10 @@ export function useGame(): UseGameResult {
     }
 
     return result;
-  }, [session, selectedDefinition, optionDetails, loadEntries, fetchMoreWords]);
+  }, [session, selectedDefinition, optionDetails, divulgedEarly, loadEntries, fetchMoreWords]);
 
   const nextWord = useCallback(() => {
-    if (!session || session.isOver || session.strikes >= MAX_STRIKES) return;
+    if (!session || session.isOver || (session.strikes >= MAX_STRIKES && !noStrikeOut.current)) return;
 
     if (session.wordsWaiting === 0) {
       // The refill has not arrived yet (slow connection): stay on this word
@@ -302,7 +327,7 @@ export function useGame(): UseGameResult {
    */
   const winnow = useCallback(async () => {
     const word = session?.currentWord;
-    if (!session || !word || hintsRemaining <= 0 || selectedDefinition !== null || divulgedEarly) return;
+    if (!session || !word || hintsRemaining <= 0 || selectedDefinition !== null || divulgedEarly || noHints.current) return;
     if (hintInFlight.current) return;
 
     hintInFlight.current = true;
@@ -329,7 +354,7 @@ export function useGame(): UseGameResult {
    */
   const divulge = useCallback(async () => {
     const word = session?.currentWord;
-    if (!session || !word || optionDetails || selectedDefinition !== null || hasFixedWords.current) return;
+    if (!session || !word || optionDetails || selectedDefinition !== null || noHints.current) return;
     if (hintInFlight.current) return;
 
     hintInFlight.current = true;
@@ -372,6 +397,35 @@ export function useGame(): UseGameResult {
     }
   }, [session]);
 
+  /**
+   * Settle a risk word. Taking it swaps the offer for its question; passing
+   * takes it out of the run and brings up the next word.
+   */
+  const settleRisk = useCallback(async (accept: boolean) => {
+    const word = session?.currentWord;
+    if (!session || !word?.risk || word.risk.taken || riskInFlight.current) return;
+
+    riskInFlight.current = true;
+    try {
+      const question = await decideRisk({ gameId: session.id, historyId: word.historyId, accept });
+
+      if (accept && question) {
+        session.replaceCurrentWord(question);
+      } else {
+        session.dropCurrentWord();
+        if (session.needsMoreWords) void fetchMoreWords(session);
+      }
+      showWord(session);
+      // The position has not changed, but the word has: make the screen take it up
+      setRiskSettled(count => count + 1);
+    } catch (err) {
+      console.error('Failed to settle the risk word:', err);
+      setAnswerError("Couldn't reach the server. Check your connection and try again.");
+    } finally {
+      riskInFlight.current = false;
+    }
+  }, [session, showWord, fetchMoreWords]);
+
   return {
     currentWord: session?.currentWord ?? null,
     wordNumber: answeredBefore + position + 1,
@@ -390,7 +444,7 @@ export function useGame(): UseGameResult {
     winnowedIndices,
     optionDetails,
     divulgedEarly,
-    isRunOver: strikes >= MAX_STRIKES || (session?.isOver ?? false),
+    isRunOver: (strikes >= MAX_STRIKES && !noStrikeOut.current) || (session?.isOver ?? false),
     deadline,
     begin,
     selectDefinition,
@@ -399,5 +453,6 @@ export function useGame(): UseGameResult {
     divulge,
     endRun,
     timeUp,
+    settleRisk,
   };
 }

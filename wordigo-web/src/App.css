@@ -226,6 +226,27 @@
   white-space: nowrap;
 }
 
+/* A risk word on offer: set like an entry, with the two choices beneath */
+.risk-offer {
+  text-align: center;
+}
+
+.risk-definition {
+  max-width: 30em;
+  margin: var(--spacing-4) auto 0;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-lg);
+  line-height: 1.5;
+  color: var(--color-text-primary);
+}
+
+.risk-choices {
+  display: flex;
+  justify-content: center;
+  gap: var(--spacing-4);
+  margin-top: var(--spacing-6);
+}
+
 /* What a question other than the classic kind is asking */
 .question-instruction {
   margin: var(--spacing-3) 0 0;

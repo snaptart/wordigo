@@ -17,6 +17,7 @@ import {
   getDifficultyPresets,
   fetchNextBatch,
   getCurrentGame,
+  decideRisk,
   GAME_MODES,
   GameMode,
   GameError,
@@ -158,10 +159,10 @@ export async function start(req: Request, res: Response) {
     const caller = getCaller(req);
 
     // Validate required fields
-    // The daily challenge is the same for everyone, so it takes no difficulty
-    const isDaily = req.body.mode === 'daily';
+    // The daily challenge, placement and packs choose their own words, so they take no difficulty
+    const needsDifficulty = !['daily', 'placement', 'pack'].includes(req.body.mode);
 
-    if ((!isDaily && (!difficulty || typeof difficulty !== 'string')) || !caller.sessionId) {
+    if ((needsDifficulty && (!difficulty || typeof difficulty !== 'string')) || !caller.sessionId) {
       return res.status(400).json({
         success: false,
         error: 'Missing required fields: difficulty and sessionId',
@@ -180,6 +181,7 @@ export async function start(req: Request, res: Response) {
       deviceSettings: req.body.settings && typeof req.body.settings === 'object' ? req.body.settings : undefined,
       startBand: req.body.startBand,
       durationSeconds: req.body.durationSeconds,
+      packKey: req.body.packKey,
     });
 
     res.json({
@@ -297,6 +299,33 @@ export async function divulge(req: Request, res: Response) {
     });
   } catch (error) {
     sendError(res, error, 'Failed to load the definitions\' details');
+  }
+}
+
+/**
+ * POST /api/game/risk
+ * Take a risk word (the reply carries the question) or pass on it.
+ */
+export async function risk(req: Request, res: Response) {
+  try {
+    const gameId = Number(req.body.gameId);
+    const historyId = Number(req.body.historyId);
+
+    if (!Number.isInteger(gameId) || !Number.isInteger(historyId) || typeof req.body.accept !== 'boolean') {
+      return res.status(400).json({
+        success: false,
+        error: 'Missing required fields: gameId, historyId and accept',
+      });
+    }
+
+    const result = await decideRisk({ gameId, historyId, accept: req.body.accept }, getCaller(req));
+
+    res.json({
+      success: true,
+      data: result,
+    });
+  } catch (error) {
+    sendError(res, error, 'Failed to settle the risk word');
   }
 }
 

@@ -1,4 +1,4 @@
-import type { PreloadedWord, CompleteGameResponse, CompleteReason } from '../types/index';
+import type { PreloadedWord, CompleteGameResponse, CompleteReason, LexiconEntry } from '../types/index';
 import { submitWordAnswer, completeGame } from '../services/api';
 
 export interface AnswerResult {
@@ -20,6 +20,8 @@ export interface AnswerResult {
   streak: number;                 // Right answers in a row, after this one
   band?: number;                  // The band the game draws words from now
   bandChanged: boolean;           // Adaptive difficulty moved with this answer
+  /** For a guest: the word the question was about, for the lexicon on their device */
+  entry?: LexiconEntry;
 }
 
 /** Ask for more words when this few are left waiting. */
@@ -102,6 +104,7 @@ export class GameSession {
       streak: result.streak ?? 0,
       band: result.band,
       bandChanged: result.bandChanged ?? false,
+      entry: result.entry,
     };
   }
 
@@ -122,6 +125,16 @@ export class GameSession {
     if (this.index < this.words.length - 1) {
       this.index++;
     }
+  }
+
+  /** Put another word in the current one's place (a risk word, once taken, becomes its question). */
+  replaceCurrentWord(word: PreloadedWord): void {
+    this.words = this.words.map((existing, index) => (index === this.index ? word : existing));
+  }
+
+  /** Take the current word out of the run without answering it (a risk word passed on). The next one takes its place. */
+  dropCurrentWord(): void {
+    this.words = this.words.filter((_, index) => index !== this.index);
   }
 
   addWords(newWords: PreloadedWord[]): void {

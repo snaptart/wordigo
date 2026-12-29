@@ -10,6 +10,7 @@ import * as authController from '../controllers/authController';
 import * as wordLookupController from '../controllers/wordLookupController';
 import * as passwordResetController from '../controllers/passwordResetController';
 import * as dailyController from '../controllers/dailyController';
+import * as playerController from '../controllers/playerController';
 import { requireAuth, optionalAuth } from '../middleware/auth';
 
 const router = Router();
@@ -48,11 +49,21 @@ router.post('/game/winnow', optionalAuth, gameController.winnow);
 router.post('/game/divulge', optionalAuth, gameController.divulge);
 router.post('/game/complete', optionalAuth, gameController.complete);
 router.post('/game/fetch-next-batch', optionalAuth, gameController.getNextBatch);
+// A risk word (a harder word for triple points): take it, or pass
+router.post('/game/risk', optionalAuth, gameController.risk);
 
 // The daily challenge: where the caller stands with today's, and a day's
 // leaderboard. The game itself is played through the game routes (mode 'daily').
 router.get('/daily', optionalAuth, dailyController.status);
 router.get('/daily/leaderboard', optionalAuth, dailyController.leaderboard);
+
+// What a player has built up. The lexicon is an account's own; a guest's is on their device.
+router.get('/lexicon', requireAuth, playerController.lexicon);
+router.post('/vocabulary/estimate', optionalAuth, playerController.vocabulary);
+router.get('/placement', optionalAuth, playerController.placementStatus);
+router.get('/ranks', playerController.ranks);
+// Packs and themed runs: games with a word list of their own, started with mode 'pack'
+router.get('/packs', playerController.packs);
 
 // User preferences routes
 router.get('/preferences/categories', userPreferencesController.getCategories);

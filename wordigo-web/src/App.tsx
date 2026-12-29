@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import './App.css';
 import type { CompleteGameResponse } from './types/index';
@@ -7,6 +7,8 @@ import { GAME_MODES, type GameMode } from './hooks/useGame';
 import { hasSeenLanding, markLandingSeen } from './services/firstUse';
 import { prepareGame, type GameOptions } from './services/gameStart';
 import { loadSprintChoice } from './services/sprintChoice';
+import { markPlaced } from './services/placement';
+import { setGuestBand } from './services/settings';
 
 import AuthProvider from './components/AuthProvider';
 import AppLayout from './components/AppLayout';
@@ -16,6 +18,8 @@ import GameScreen from './components/GameScreen';
 import GameResults from './components/GameResults';
 import SprintSetup from './components/SprintSetup';
 import Daily from './components/Daily';
+import Lexicon from './components/Lexicon';
+import Placement from './components/Placement';
 import GameHistory from './components/GameHistory';
 import Profile from './components/Profile';
 import Settings from './components/Settings';
@@ -69,6 +73,7 @@ interface PlayState {
 function PlayPage() {
   const navigate = useNavigate();
   const { mode } = useParams();
+  const userId = useAuth().user?.id;
   const chosen = (useLocation().state as PlayState | null)?.options;
 
   if (!GAME_MODES.includes(mode as GameMode)) {
@@ -97,8 +102,12 @@ function PlayPage() {
         const state: ResultsState = { results, mode: gameMode, options };
         navigate('/results', { replace: true, state });
       }}
-      // The daily challenge has a page of its own to go back to
-      onLeave={() => navigate(gameMode === 'daily' ? '/daily' : '/', { replace: true })}
+      // The daily challenge has a page of its own to go back to. Placement left
+      // unfinished counts as skipped, and the run it was a prelude to begins.
+      onLeave={() => {
+        if (gameMode === 'placement') markPlaced(userId);
+        navigate(gameMode === 'daily' ? '/daily' : gameMode === 'placement' ? '/play/endless' : '/', { replace: true });
+      }}
     />
   );
 }
@@ -108,24 +117,33 @@ function ResultsPage() {
   const navigate = useNavigate();
   const userId = useAuth().user?.id;
   const state = useLocation().state as ResultsState | null;
+  const mode: GameMode = state?.mode ?? 'endless';
+  const placedBand = state?.results?.placement?.band;
+
+  // Placement is done with, whatever it found. A guest's level lives on the
+  // device (the server has already saved an account's).
+  useEffect(() => {
+    if (mode !== 'placement' || !state?.results) return;
+    markPlaced(userId);
+    if (!userId && placedBand) setGuestBand(placedBand);
+  }, [mode, userId, placedBand, state?.results]);
 
   // Opened directly, with no run behind it
   if (!state?.results) {
     return <Navigate to="/" replace />;
   }
 
-  const mode: GameMode = state.mode ?? 'endless';
-
   return (
     <div className="app">
       <GameResults
         results={state.results}
         mode={mode}
-        // The daily challenge is one go a day: there is no "play again"
-        onPlayAgain={mode === 'daily'
+        // The daily challenge is one go a day, and placement is done once: no "play again"
+        onPlayAgain={mode === 'daily' || mode === 'placement'
           ? undefined
           : () => navigate(`/play/${mode}`, { replace: true, state: { options: state.options } satisfies PlayState })}
         onPlayAgainIntent={() => prepareGame(mode, userId)}
+        onContinue={mode === 'placement' ? () => navigate('/play/endless', { replace: true }) : undefined}
         onLeaderboard={mode === 'daily' ? () => navigate('/daily', { replace: true }) : undefined}
         onDone={() => navigate('/', { replace: true })}
       />
@@ -158,6 +176,8 @@ function App() {
             <Route path="settings" element={<Settings />} />
             <Route path="sprint" element={<SprintSetup />} />
             <Route path="daily" element={<Daily />} />
+            <Route path="lexicon" element={<Lexicon />} />
+            <Route path="placement" element={<Placement />} />
             <Route path="lookup" element={<WordLookup />} />
             <Route path="help" element={<Help />} />
             <Route path="about" element={<About />} />

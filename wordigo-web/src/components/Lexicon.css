@@ -1,0 +1,29 @@
+/* The lexicon page: a list of the words a player has met. Everything else
+   is the shared dictionary-page look (page.css). */
+
+.lexicon-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+  margin-top: var(--spacing-2);
+  margin-left: calc(-1 * var(--spacing-3));
+}
+
+.lexicon-words {
+  list-style: none;
+  margin: var(--spacing-3) 0 0;
+  padding: 0;
+}
+
+.lexicon-word {
+  padding: var(--spacing-3) 0;
+  border-bottom: var(--border-width-thin) solid var(--color-rule);
+}
+
+.lexicon-word:last-child {
+  border-bottom: none;
+}
+
+.lexicon-word .entry-def {
+  margin-top: 0.25em;
+}
