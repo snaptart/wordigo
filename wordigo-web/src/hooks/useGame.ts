@@ -16,6 +16,7 @@ import { recordWord } from '../services/lexicon';
 import { track } from '../services/analytics';
 import { takeGame, BATCH_SIZE, type GameOptions } from '../services/gameStart';
 import { setGuestBand } from '../services/settings';
+import { rememberOpenRun, rememberSprint } from '../services/startMemory';
 import { giveFeedback } from '../services/feedback';
 import type { PreloadedWord, OptionDetail, CompleteGameResponse } from '../types/index';
 
@@ -138,6 +139,8 @@ export function useGame(): UseGameResult {
   // Placement has no strikes: three misses do not end it
   const noStrikeOut = useRef(false);
   const riskInFlight = useRef(false);
+  // Whose game this is and how far it has got, for the note the start screen keeps of it
+  const played = useRef<{ mode: GameMode | null; userId?: number; answered: number }>({ mode: null, answered: 0 });
 
   /** Load the entries behind a word's definitions, unless the player has moved on. */
   const loadEntries = useCallback(async (game: GameSession, word: PreloadedWord): Promise<boolean> => {
@@ -206,6 +209,9 @@ export function useGame(): UseGameResult {
       hasFixedWords.current = hasFixedWordList(mode);
       noHints.current = hasNoHints(mode);
       noStrikeOut.current = isPractice(mode);
+      played.current = { mode, userId, answered: opened.wordsCompleted };
+      // The start screen says when a sprint is running: tell it when this one's clock runs out
+      if (mode === 'sprint') rememberSprint(userId, opened.deadline);
       // Counted once per game begun, not per refresh of one in progress
       if (opened.wordsCompleted === 0) track('game_start', mode);
       setAnsweredBefore(opened.wordsCompleted);
@@ -305,6 +311,16 @@ export function useGame(): UseGameResult {
     setHintsRemaining(result.hintsRemaining);
 
     giveFeedback(result.isCorrect ? 'right' : 'wrong');
+
+    // The start screen shows an endless run that can be carried on: keep its
+    // note of this one current, so going back there shows the run as it stands
+    played.current.answered += 1;
+    if (played.current.mode === 'endless') {
+      rememberOpenRun(
+        played.current.userId,
+        result.runOver ? null : { wordsCompleted: played.current.answered, sessionScore: result.sessionScore }
+      );
+    }
 
     // A guest's lexicon lives on the device: note the word just met. (A word
     // whose answer was shown first is listed, but is no evidence of knowing it.)

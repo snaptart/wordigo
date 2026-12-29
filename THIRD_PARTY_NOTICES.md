@@ -82,6 +82,17 @@ Since the data is CMUdict re-encoded, CMUdict's notice above applies to it as we
 
 **Not checked:** the licence of the package and of the patterns it ships was not part of this check.
 
+## Typefaces
+
+**What they are here:** the two typefaces the app is set in, served from the app itself (`wordigo-web/src/assets/fonts`) rather than fetched from Google Fonts. The files are the Latin WOFF2 files published by the Fontsource project (`@fontsource/averia-serif-libre` 6.0.0 and `@fontsource-variable/inter` 6.0.1, both marked `OFL-1.1`), used as published.
+
+- **Averia Serif Libre.** "Copyright (c) 2011, Dan Sayers (i@iotic.com), with Reserved Font Name 'Averia' and 'Averia Libre'."
+- **Inter.** "Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)".
+
+**Licence:** both are under the SIL Open Font License, Version 1.1 (https://scripts.sil.org/OFL), which allows the fonts to be bundled and redistributed with software provided the copyright notice and the licence go with them. The full licence text for each is kept beside the files: `OFL-Averia-Serif-Libre.txt` and `OFL-Inter.txt`.
+
+**Not checked:** whether a subset WOFF2 file counts as a "Modified Version" under the licence's Reserved Font Name clause. The files are the ones Fontsource distributes under these names and have not been altered here.
+
 ## Word lists for packs
 
 No outside word list is shipped. The pack mechanism (`wordigo-backend/src/packs`) is in place and `LIST_PACKS` is empty.

@@ -27,9 +27,11 @@
     <meta name="twitter:description" content="One word, four definitions, three strikes. Pick the right meaning, learn the word, keep your streak." />
     <meta name="twitter:image" content="https://defindable.vercel.app/og-image.png" />
 
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Averia+Serif+Libre:ital,wght@0,300;0,400;0,700;1,300;1,400;1,700&family=Inter:wght@100..900&display=swap" rel="stylesheet">
+    <!-- The typefaces ship with the app (src/styles/fonts.css). These are the ones the first screen is set in:
+         fetched at once, alongside the script, so the page is drawn in them the first time. -->
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/src/assets/fonts/averia-serif-libre-latin-400-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/src/assets/fonts/averia-serif-libre-latin-400-italic.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/src/assets/fonts/inter-latin-wght-normal.woff2" />
   </head>
   <body>
     <div id="root"></div>

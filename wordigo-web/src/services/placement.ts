@@ -10,7 +10,7 @@
  */
 
 import { getPlacementStatus } from './api';
-import { loadSettings, getGuestBand, DEFAULT_SETTINGS } from './settings';
+import { loadSettings, getGuestBand, DEFAULT_SETTINGS, type PlayerSettings } from './settings';
 import { deviceLexiconSize } from './lexicon';
 
 const PLACED_KEY = 'wordigo_placed';
@@ -35,11 +35,14 @@ export function markPlaced(userId?: number): void {
   }
 }
 
-/** Should this player be offered placement before their first endless run? */
-export async function needsPlacement(userId?: number): Promise<boolean> {
+/**
+ * Should this player be offered placement before their first endless run?
+ * Pass the player's settings if they are already to hand, to save loading them again.
+ */
+export async function needsPlacement(userId?: number, known?: PlayerSettings): Promise<boolean> {
   if (isMarked(userId)) return false;
 
-  const settings = await loadSettings(userId).catch(() => DEFAULT_SETTINGS);
+  const settings = known ?? await loadSettings(userId).catch(() => DEFAULT_SETTINGS);
   if (settings.defaultDifficulty !== 'adaptive') return false;
 
   if (!userId) {

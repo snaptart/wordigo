@@ -4,18 +4,10 @@ import type { GameHistoryEntry, WordHistoryEntry } from '../types/index';
 import './GameHistory.css';
 import PageHeader from './PageHeader';
 import { useAuth } from '../hooks/useAuth';
+import { DIFFICULTY_LABELS } from '../services/settings';
 import { QUESTION_TYPE_WORD, QUESTION_TYPE_NOT_MEANING, QUESTION_TYPE_ANTONYM, questionTypeName } from '../game/questionTypes';
 
 const GAMES_PER_PAGE = 10;
-
-const DIFFICULTY_NAMES: Record<string, string> = {
-  easy: 'easy',
-  less_easy: 'less easy',
-  medium: 'medium',
-  hard: 'hard',
-  hardest: 'hardest',
-  adaptive: 'adaptive',
-};
 
 const STRATEGY_NAMES: Record<string, string> = {
   difficulty_matched: 'difficulty matched',
@@ -43,7 +35,7 @@ function describeGame(game: GameHistoryEntry): string {
   if (game.mode === 'daily') return 'daily challenge';
   if (game.mode === 'placement') return 'placement';
   if (game.mode === 'pack') return 'themed run';
-  const difficulty = DIFFICULTY_NAMES[game.difficulty] ?? game.difficulty.replace('_', ' ');
+  const difficulty = (DIFFICULTY_LABELS as Record<string, string>)[game.difficulty] ?? game.difficulty.replace('_', ' ');
   return game.mode === 'sprint' ? `sprint, ${difficulty}` : difficulty;
 }
 
