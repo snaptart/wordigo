@@ -352,7 +352,8 @@ export async function changePassword(req: Request, res: Response) {
     const isValidPassword = await bcrypt.compare(currentPassword, user.password);
 
     if (!isValidPassword) {
-      return res.status(401).json({
+      // 400, not 401: the login itself is fine, so the app must not try to refresh it
+      return res.status(400).json({
         success: false,
         error: 'Current password is incorrect'
       } as ApiResponse<null>);

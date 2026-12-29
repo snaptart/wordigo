@@ -23,28 +23,11 @@
   animation: fadeIn 0.3s ease-in;
 }
 
-.back-button {
-  position: fixed;
-  top: 20px;
-  left: 20px;
-  background: none;
-  border: none;
-  font-size: 24px;
-  cursor: pointer;
-  color: var(--color-text-secondary);
-  padding: 8px;
-  transition: color var(--transition-fast);
-  z-index: var(--z-index-sticky);
-}
-
-.back-button:hover {
-  color: var(--color-text-primary);
-}
-
 .game-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--spacing-2);
   padding: var(--spacing-4) var(--spacing-6);
   /* Paper-like background */
   background-color: #fcfbf9;
@@ -60,14 +43,54 @@
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-  flex: 0 0 auto;
+  /* May shrink, so the "end run?" question wraps instead of pushing the clock and score off a narrow screen */
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .game-header .header-center {
   flex: 1 1 auto;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+}
+
+/* The clock of a timed game. It shows the time; the server keeps it. */
+.game-clock {
+  font-family: var(--font-secondary);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  color: var(--color-text-black);
+}
+
+/* The last seconds: heavier, in the strike colour, and beating */
+.game-clock.is-low {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-error-text-dark);
+  animation: clockBeat 1s ease-in-out infinite;
+}
+
+@keyframes clockBeat {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game-clock.is-low {
+    animation: none;
+  }
+}
+
+/* Under a clock, the points line keeps its room so the header does not jump */
+.game-clock + .header-feedback {
+  min-height: 1.5em;
+}
+
+.game-clock + .header-feedback .points-earned-header {
+  font-size: var(--font-size-base);
 }
 
 .points-earned-header {
@@ -97,27 +120,73 @@
   flex: 0 0 auto;
 }
 
-.game-header .back-button {
+/* "end run": banks the score and goes to the results */
+.end-run-button {
+  min-height: 44px;
+  padding: var(--spacing-2) var(--spacing-3);
+  font-size: var(--font-size-lg);
+  font-family: var(--font-primary);
+  font-weight: var(--font-weight-normal);
+  color: var(--color-text-secondary);
   background: none;
   border: none;
   cursor: pointer;
-  padding: var(--spacing-2);
+  transition: color var(--transition-fast);
+  text-transform: lowercase;
+  white-space: nowrap;
+}
+
+.end-run-button:hover:not(:disabled) {
+  color: var(--color-text-primary);
+}
+
+.end-run-button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.end-run-button.end-run-yes {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-bold);
+}
+
+.end-run-confirm {
   display: flex;
   align-items: center;
-  justify-content: center;
-  transition: opacity var(--transition-fast);
-  font-size: var(--font-size-2xl);
-  color: var(--color-text-primary);
-  width: 40px;
-  height: 40px;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
 }
 
-.game-header .back-button:hover {
-  opacity: 0.7;
+.end-run-question {
+  font-size: var(--font-size-base);
+  font-family: var(--font-primary);
+  font-style: italic;
+  color: var(--color-text-secondary);
+  padding: 0 var(--spacing-2);
 }
 
-.game-header .back-button:active {
-  opacity: 0.5;
+/* Beside the points: how long the current streak is */
+.streak-note {
+  font-weight: var(--font-weight-normal);
+  font-style: italic;
+}
+
+/* A wrong answer: says which strike it was, in the strike colour */
+.points-earned-header.points-missed {
+  color: var(--color-error-text-dark);
+}
+
+/* After the last strike the note sits above the button, not beside it */
+.next-word-container:has(.run-over-note) {
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.run-over-note {
+  font-size: var(--font-size-base);
+  font-family: var(--font-primary);
+  font-style: italic;
+  color: var(--color-text-secondary);
 }
 
 .score-display {
@@ -132,6 +201,106 @@
 .definitions-container {
   margin-top: var(--spacing-8);
   margin-bottom: var(--spacing-8);
+}
+
+/* "Which word is this?": a definition where the headword usually is */
+.definition-prompt {
+  margin: var(--spacing-4) auto;
+  max-width: 34em;
+  text-align: center;
+  line-height: 1.4;
+}
+
+.definition-prompt-text {
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-2xl);
+  color: var(--color-text-black);
+}
+
+.definition-prompt-pos {
+  margin-left: 0.5em;
+  font-family: var(--font-primary);
+  font-size: var(--font-size-lg);
+  font-style: italic;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+/* What a game can be given: the sponsor's line with its spare strike, a bought hint */
+.game-extras {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: 0 var(--spacing-4) var(--spacing-20);
+  text-align: center;
+}
+
+.game-extras:empty {
+  display: none;
+}
+
+/* One line from a sponsor: text, never a script */
+.sponsor-slot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-2);
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+  color: var(--color-text-secondary);
+}
+
+.sponsor-slot a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.sponsor-label {
+  font-size: var(--font-size-sm);
+  font-style: italic;
+  color: var(--color-text-tertiary);
+}
+
+.sponsor-label::after {
+  content: ':';
+}
+
+/* A risk word on offer: set like an entry, with the two choices beneath */
+.risk-offer {
+  text-align: center;
+}
+
+.risk-definition {
+  max-width: 30em;
+  margin: var(--spacing-4) auto 0;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-lg);
+  line-height: 1.5;
+  color: var(--color-text-primary);
+}
+
+.risk-choices {
+  display: flex;
+  justify-content: center;
+  gap: var(--spacing-4);
+  margin-top: var(--spacing-6);
+}
+
+/* What a question other than the classic kind is asking */
+.question-instruction {
+  margin: var(--spacing-3) 0 0;
+  text-align: center;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+  font-style: italic;
+  color: var(--color-text-secondary);
+}
+
+.definitions-container.has-instruction {
+  margin-top: var(--spacing-4);
 }
 
 /* An answer could not be checked (connection problem); the word is still open */
@@ -165,6 +334,7 @@
 }
 
 .next-word-button {
+  min-height: var(--tap-target);
   padding: 8px 16px;
   font-size: var(--font-size-lg);
   font-family: var(--font-primary);
@@ -199,24 +369,18 @@
     padding: var(--spacing-3) var(--spacing-4);
   }
 
+  /* On a phone the question takes a line of its own, with its two buttons beneath */
+  .end-run-question {
+    flex-basis: 100%;
+    font-size: var(--font-size-sm);
+  }
+
   .score-display {
     font-size: var(--font-size-base);
   }
 
   .points-earned-header {
     font-size: var(--font-size-base);
-  }
-
-  .back-button {
-    top: 3px;
-    left: 3px;
-    padding: 2px;
-  }
-
-  .exit-button {
-    top: 3px;
-    right: 3px;
-    padding: 2px;
   }
 
   .next-word-container {
@@ -228,39 +392,4 @@
     padding: 6px 12px;
     font-size: var(--font-size-base);
   }
-}
-
-.loading-container,
-.error-container {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  min-height: 100vh;
-  gap: var(--spacing-4);
-  animation: fadeIn 0.3s ease-in;
-}
-
-.loading-text,
-.error-text {
-  font-size: var(--font-size-lg);
-  font-family: var(--font-primary);
-  color: var(--color-text-secondary);
-}
-
-.error-container button {
-  padding: var(--button-padding-base);
-  font-size: var(--font-size-base);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-white);
-  background: var(--color-accent-blue);
-  border: none;
-  border-radius: var(--radius-base);
-  cursor: pointer;
-  transition: all var(--transition-base);
-}
-
-.error-container button:hover {
-  background: var(--color-accent-blue-dark);
-  transform: translateY(-2px);
 }

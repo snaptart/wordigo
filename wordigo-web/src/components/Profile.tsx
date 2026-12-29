@@ -1,26 +1,23 @@
-import React, { useState } from 'react';
-import './Profile.css';
+import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import PageHeader from './PageHeader';
+import { updateProfile, changePassword, getCurrentUser, errorMessage } from '../services/api';
+import { useStanding } from '../hooks/useRanks';
+import { useAuth } from '../hooks/useAuth';
 
-interface User {
-  id: number;
-  email: string;
-  username: string;
-  name?: string;
-  profilePicture?: string;
-  emailVerified?: boolean;
-  createdAt?: string;
+interface Status {
+  kind: 'success' | 'error';
+  text: string;
 }
 
-interface ProfileProps {
-  user: User | null;
-  onBack: () => void;
-  onMenuClick: () => void;
-  onLogout: () => void;
-  onUpdateProfile: (updatedUser: User) => void;
+function formatDate(dateString?: string): string {
+  if (!dateString) return 'unknown';
+  return new Date(dateString).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 }
 
-const Profile: React.FC<ProfileProps> = ({ user, onBack, onMenuClick, onLogout, onUpdateProfile }) => {
+const Profile: React.FC = () => {
+  const navigate = useNavigate();
+  const { user, updateUser, logOut } = useAuth();
   const [isEditing, setIsEditing] = useState(false);
   const [name, setName] = useState(user?.name || '');
   const [email, setEmail] = useState(user?.email || '');
@@ -28,323 +25,242 @@ const Profile: React.FC<ProfileProps> = ({ user, onBack, onMenuClick, onLogout, 
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [accountStatus, setAccountStatus] = useState<Status | null>(null);
+  const [passwordStatus, setPasswordStatus] = useState<Status | null>(null);
   const [showPasswordChange, setShowPasswordChange] = useState(false);
 
-  const handleSaveProfile = async () => {
-    setError(null);
-    setSuccess(null);
-    setIsLoading(true);
+  // The all-time points as they stand now (the copy kept at log-in may be old), and the rank they earn
+  const [points, setPoints] = useState<number | undefined>(undefined);
+  const standing = useStanding(points);
 
-    try {
-      const API_URL = import.meta.env.VITE_API_URL || '/api';
-
-      // Update basic profile info
-      const response = await fetch(`${API_URL}/auth/update-profile`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('wordigo_access_token')}`,
-        },
-        credentials: 'include',
-        body: JSON.stringify({
-          name,
-          email,
-        }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to update profile');
-      }
-
-      // Update local user data
-      if (user) {
-        const updatedUser: User = { ...user, name, email };
-        onUpdateProfile(updatedUser);
-        localStorage.setItem('wordigo_user', JSON.stringify(updatedUser));
-      }
-
-      setSuccess('Profile updated successfully!');
-      setIsEditing(false);
-    } catch (err: any) {
-      setError(err.message || 'Failed to update profile');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleChangePassword = async () => {
-    setError(null);
-    setSuccess(null);
-
-    if (!currentPassword || !newPassword || !confirmPassword) {
-      setError('All password fields are required');
-      return;
-    }
-
-    if (newPassword !== confirmPassword) {
-      setError('New passwords do not match');
-      return;
-    }
-
-    if (newPassword.length < 8) {
-      setError('New password must be at least 8 characters');
-      return;
-    }
-
-    setIsLoading(true);
-
-    try {
-      const API_URL = import.meta.env.VITE_API_URL || '/api';
-
-      const response = await fetch(`${API_URL}/auth/change-password`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('wordigo_access_token')}`,
-        },
-        credentials: 'include',
-        body: JSON.stringify({
-          currentPassword,
-          newPassword,
-        }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to change password');
-      }
-
-      setSuccess('Password changed successfully!');
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      setShowPasswordChange(false);
-    } catch (err: any) {
-      setError(err.message || 'Failed to change password');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const formatDate = (dateString?: string) => {
-    if (!dateString) return 'Unknown';
-    const date = new Date(dateString);
-    return date.toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric'
-    });
-  };
+  useEffect(() => {
+    let cancelled = false;
+    getCurrentUser()
+      .then(current => {
+        if (!cancelled) setPoints(current.total_points_all_time ?? 0);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   if (!user) {
     return null;
   }
 
+  const handleSaveProfile = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setAccountStatus(null);
+    setIsLoading(true);
+
+    try {
+      await updateProfile({ name, email });
+      updateUser({ ...user, name, email });
+      setAccountStatus({ kind: 'success', text: 'saved' });
+      setIsEditing(false);
+    } catch (error) {
+      setAccountStatus({ kind: 'error', text: errorMessage(error, "Couldn't save your profile. Try again.") });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const cancelEditing = () => {
+    setIsEditing(false);
+    setName(user.name || '');
+    setEmail(user.email);
+    setAccountStatus(null);
+  };
+
+  const handleChangePassword = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setPasswordStatus(null);
+
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      setPasswordStatus({ kind: 'error', text: 'Fill in all three password fields.' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordStatus({ kind: 'error', text: 'The two new passwords do not match.' });
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPasswordStatus({ kind: 'error', text: 'A new password needs at least 8 characters.' });
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      await changePassword({ currentPassword, newPassword });
+      setPasswordStatus({ kind: 'success', text: 'password changed' });
+      closePasswordChange();
+    } catch (error) {
+      setPasswordStatus({ kind: 'error', text: errorMessage(error, "Couldn't change your password. Try again.") });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const closePasswordChange = () => {
+    setShowPasswordChange(false);
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
+  };
+
+  const statusLine = (status: Status | null) =>
+    status && (
+      <p className={`page-status ${status.kind === 'error' ? 'is-error' : 'is-success'}`} role={status.kind === 'error' ? 'alert' : 'status'}>
+        {status.text}
+      </p>
+    );
+
   return (
-    <div className="profile-page">
-      <PageHeader title="Profile" onBack={onBack} onMenuClick={onMenuClick} />
+    <div className="page">
+      <PageHeader title="pro·file" />
 
-      <main className="profile-main">
-        {error && (
-          <div className="message error-message">
-            {error}
-          </div>
-        )}
+      <main className="page-main">
+        <section className="entry" aria-labelledby="profile-account">
+          <h2 className="entry-head" id="profile-account">
+            <span className="entry-word">{user.username}</span>
+            <span className="entry-pos">player</span>
+          </h2>
+          <span className="entry-meta">
+            [MEMBER SINCE - {formatDate(user.createdAt)}{user.emailVerified ? '; EMAIL - verified' : ''}]
+          </span>
+          <span className="entry-def">: the name you play under. It cannot be changed.</span>
+          {standing && points !== undefined && (
+            <span className="entry-note">
+              Rank: <strong>{standing.rank.name}</strong> ({standing.rank.gloss}), with {points.toLocaleString('en-US')} points in all.
+              {standing.next && <> {standing.next.pointsToGo.toLocaleString('en-US')} more for <strong>{standing.next.rank.name}</strong>.</>}
+            </span>
+          )}
 
-        {success && (
-          <div className="message success-message">
-            {success}
-          </div>
-        )}
-
-        <div className="profile-content">
-          {/* Profile Picture */}
-          <div className="profile-picture-section">
-            <div className="profile-picture-large">
-              {user.profilePicture ? (
-                <img src={user.profilePicture} alt={user.username} />
-              ) : (
-                <div className="profile-initials">
-                  {user.username.charAt(0).toUpperCase()}
-                </div>
-              )}
-            </div>
-            <div className="profile-username">@{user.username}</div>
-            {user.emailVerified && (
-              <div className="verified-badge">✓ Verified</div>
-            )}
-          </div>
-
-          {/* Account Information */}
-          <div className="profile-section">
-            <h2 className="section-title">Account Information</h2>
-
-            <div className="form-group">
-              <label className="form-label">Username</label>
+          <form onSubmit={handleSaveProfile}>
+            <label className="field">
+              <span className="field-label">display name</span>
               <input
                 type="text"
-                className="form-input"
-                value={user.username}
-                disabled
-              />
-              <p className="input-help">Username cannot be changed</p>
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Display Name</label>
-              <input
-                type="text"
-                className="form-input"
+                className="text-field"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 disabled={!isEditing || isLoading}
-                placeholder="Enter your display name"
+                placeholder="how you would like to be called"
+                autoComplete="name"
               />
-            </div>
+            </label>
 
-            <div className="form-group">
-              <label className="form-label">Email</label>
+            <label className="field">
+              <span className="field-label">email</span>
               <input
                 type="email"
-                className="form-input"
+                className="text-field"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 disabled={!isEditing || isLoading}
+                autoComplete="email"
               />
-            </div>
+            </label>
 
-            <div className="form-group">
-              <label className="form-label">Member Since</label>
-              <input
-                type="text"
-                className="form-input"
-                value={formatDate(user.createdAt)}
-                disabled
-              />
-            </div>
-
-            {!isEditing ? (
-              <button
-                className="primary-button"
-                onClick={() => setIsEditing(true)}
-              >
-                Edit Profile
-              </button>
-            ) : (
-              <div className="button-group">
-                <button
-                  className="primary-button"
-                  onClick={handleSaveProfile}
-                  disabled={isLoading}
-                >
-                  {isLoading ? 'Saving...' : 'Save Changes'}
+            <div className="button-row">
+              {!isEditing ? (
+                <button type="button" className="text-button is-primary" onClick={() => { setIsEditing(true); setAccountStatus(null); }}>
+                  edit
                 </button>
-                <button
-                  className="secondary-button"
-                  onClick={() => {
-                    setIsEditing(false);
-                    setName(user.name || '');
-                    setEmail(user.email);
-                    setError(null);
-                  }}
+              ) : (
+                <>
+                  <button type="submit" className="text-button is-primary" disabled={isLoading}>
+                    {isLoading ? 'saving…' : 'save'}
+                  </button>
+                  <button type="button" className="text-button" onClick={cancelEditing} disabled={isLoading}>
+                    cancel
+                  </button>
+                </>
+              )}
+            </div>
+            {statusLine(accountStatus)}
+          </form>
+        </section>
+
+        <section className="entry" aria-labelledby="profile-password">
+          <h2 className="entry-head" id="profile-password">
+            <span className="entry-word">pass·word</span>
+            <span className="entry-ipa">/ˈpæsˌwɝd/</span>
+            <span className="entry-pos">noun</span>
+          </h2>
+          <span className="entry-def">: a secret word that proves you are you</span>
+
+          {!showPasswordChange ? (
+            <div className="button-row">
+              <button className="text-button" onClick={() => { setShowPasswordChange(true); setPasswordStatus(null); }}>
+                change password
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleChangePassword}>
+              <label className="field">
+                <span className="field-label">current password</span>
+                <input
+                  type="password"
+                  className="text-field"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
                   disabled={isLoading}
-                >
-                  Cancel
+                  autoComplete="current-password"
+                />
+              </label>
+
+              <label className="field">
+                <span className="field-label">new password (at least 8 characters)</span>
+                <input
+                  type="password"
+                  className="text-field"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  disabled={isLoading}
+                  autoComplete="new-password"
+                />
+              </label>
+
+              <label className="field">
+                <span className="field-label">new password, again</span>
+                <input
+                  type="password"
+                  className="text-field"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  disabled={isLoading}
+                  autoComplete="new-password"
+                />
+              </label>
+
+              <div className="button-row">
+                <button type="submit" className="text-button is-primary" disabled={isLoading}>
+                  {isLoading ? 'changing…' : 'change password'}
+                </button>
+                <button type="button" className="text-button" onClick={closePasswordChange} disabled={isLoading}>
+                  cancel
                 </button>
               </div>
-            )}
-          </div>
+            </form>
+          )}
+          {statusLine(passwordStatus)}
+        </section>
 
-          {/* Password Section */}
-          <div className="profile-section">
-            <h2 className="section-title">Security</h2>
-
-            {!showPasswordChange ? (
-              <button
-                className="secondary-button"
-                onClick={() => setShowPasswordChange(true)}
-              >
-                Change Password
-              </button>
-            ) : (
-              <>
-                <div className="form-group">
-                  <label className="form-label">Current Password</label>
-                  <input
-                    type="password"
-                    className="form-input"
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    disabled={isLoading}
-                    placeholder="Enter current password"
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">New Password</label>
-                  <input
-                    type="password"
-                    className="form-input"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    disabled={isLoading}
-                    placeholder="At least 8 characters"
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">Confirm New Password</label>
-                  <input
-                    type="password"
-                    className="form-input"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    disabled={isLoading}
-                    placeholder="Re-enter new password"
-                  />
-                </div>
-
-                <div className="button-group">
-                  <button
-                    className="primary-button"
-                    onClick={handleChangePassword}
-                    disabled={isLoading}
-                  >
-                    {isLoading ? 'Changing...' : 'Change Password'}
-                  </button>
-                  <button
-                    className="secondary-button"
-                    onClick={() => {
-                      setShowPasswordChange(false);
-                      setCurrentPassword('');
-                      setNewPassword('');
-                      setConfirmPassword('');
-                      setError(null);
-                    }}
-                    disabled={isLoading}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-
-          {/* Logout Section */}
-          <div className="profile-section">
+        <section className="entry">
+          <div className="button-row">
             <button
-              className="logout-button"
-              onClick={onLogout}
+              className="text-button is-danger"
+              onClick={() => {
+                logOut();
+                navigate('/');
+              }}
             >
-              Log Out
+              log out
             </button>
           </div>
-        </div>
+        </section>
       </main>
     </div>
   );

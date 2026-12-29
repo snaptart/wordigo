@@ -39,6 +39,11 @@ model challenge_completions {
   challenge_id Int
   score        Int
   completed_at DateTime @default(now())
+  // Added by migrations/add_timed_modes.sql
+  game_id         Int?
+  correct_words   Int      @default(0)
+  words_completed Int      @default(0)
+  best_streak     Int      @default(0)
 
   @@unique([user_id, challenge_id])
   @@index([challenge_id])
@@ -50,6 +55,8 @@ model daily_challenges {
   date       DateTime @unique @db.Date
   sense_ids  Int[]
   created_at DateTime @default(now())
+  // Added by migrations/add_timed_modes.sql
+  questions  Json?
 
   @@index([date])
 }
@@ -414,6 +421,25 @@ model wordigo_games {
   timerEnabled    Boolean   @default(true) @map("timer_enabled")
   hints_remaining Int       @default(3)
   session_score   Int       @default(0)
+  // Added by migrations/add_gameplay_columns.sql
+  current_streak  Int       @default(0)
+  best_streak     Int       @default(0)
+  band            Int?      @db.SmallInt
+  adaptive        Boolean   @default(false)
+  window_answers  Int       @default(0) @db.SmallInt
+  window_correct  Int       @default(0) @db.SmallInt
+  // Added by migrations/add_guest_selection.sql
+  selection       Json?
+  // Added by migrations/add_game_mode.sql
+  mode            String    @default("endless") @db.VarChar(20)
+  // Added by migrations/add_timed_modes.sql
+  started_at      DateTime? @db.Timestamp(6)
+  ends_at         DateTime? @db.Timestamp(6)
+  challenge_date  DateTime? @db.Date
+  // Added by migrations/add_enthusiast_columns.sql
+  pack_key        String?   @db.VarChar(40)
+  // Added by migrations/add_plans.sql: a spare strike from the sponsor slot (0 or 1)
+  extra_strikes   Int       @default(0) @db.SmallInt
   users           users?    @relation(fields: [userID], references: [id])
 
   @@index([createdAt], map: "wordigo_games_created_at_idx")
@@ -441,6 +467,15 @@ model wordigo_history {
   hints_used       Int      @default(0)
   points_earned    Int      @default(0)
   divulged         Boolean  @default(false)
+  // Added by migrations/add_gameplay_columns.sql
+  band             Int?      @db.SmallInt
+  answeredAt       DateTime? @map("answered_at") @db.Timestamp(6)
+  // Added by migrations/add_question_types.sql
+  questionType     String    @default("definition") @map("question_type") @db.VarChar(20)
+  promptSenseId    Int?      @map("prompt_senseid")
+  // Added by migrations/add_enthusiast_columns.sql
+  multiplier       Int       @default(1) @db.SmallInt
+  riskState        String?   @map("risk_state") @db.VarChar(10)
   falseSense       senses   @relation("wordigo_history_senseid_falseTosenses", fields: [senseidFalse], references: [senseid])
   correctSense     senses   @relation("wordigo_history_senseidTosenses", fields: [senseid], references: [senseid])
   selectedSense    senses?  @relation("wordigo_history_senseid_selectedTosenses", fields: [senseidSelected], references: [senseid])
@@ -473,6 +508,8 @@ model wordigo_questions {
   word_length           Int      @db.SmallInt
   distractor_sense_ids  Int[]
   distractor_strategies String[]
+  // Added by migrations/add_question_types.sql: the right picks, when not the word itself
+  answer_sense_ids      Int[]    @default([])
   rand_key              Float    @default(dbgenerated("random()"))
   is_active             Boolean  @default(true)
   rules_version         Int      @default(1) @db.SmallInt

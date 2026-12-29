@@ -1,12 +1,19 @@
 import React, { useState } from 'react';
-import './SignUp.css';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { signUp, errorMessage } from '../services/api';
+import { useAuth } from '../hooks/useAuth';
+import GoogleSignIn from './GoogleSignIn';
+import './Auth.css';
 
-interface SignUpProps {
-  onSignUpSuccess: (user: any, accessToken: string) => void;
-  onSwitchToLogin: () => void;
-}
+const SignUp: React.FC = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { logIn } = useAuth();
 
-const SignUp: React.FC<SignUpProps> = ({ onSignUpSuccess, onSwitchToLogin }) => {
+  // Where to go once signed up: the page that sent the player here, or the start
+  const state = location.state as { from?: string } | null;
+  const destination = state?.from || '/';
+
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -19,167 +26,146 @@ const SignUp: React.FC<SignUpProps> = ({ onSignUpSuccess, onSwitchToLogin }) => 
     e.preventDefault();
     setError(null);
 
-    // Validation
     if (!email || !username || !password || !confirmPassword) {
-      setError('All fields are required');
+      setError('Fill in your email, a username and a password (twice).');
       return;
     }
 
-    if (password !== confirmPassword) {
-      setError('Passwords do not match');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError("That doesn't look like an email address.");
+      return;
+    }
+
+    if (!/^[a-zA-Z0-9_]{3,20}$/.test(username)) {
+      setError('A username is 3 to 20 letters, numbers or underscores.');
       return;
     }
 
     if (password.length < 8) {
-      setError('Password must be at least 8 characters');
+      setError('A password needs at least 8 characters.');
       return;
     }
 
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-      setError('Invalid email format');
-      return;
-    }
-
-    const usernameRegex = /^[a-zA-Z0-9_]{3,20}$/;
-    if (!usernameRegex.test(username)) {
-      setError('Username must be 3-20 characters (letters, numbers, underscore only)');
+    if (password !== confirmPassword) {
+      setError('The two passwords do not match.');
       return;
     }
 
     setIsLoading(true);
 
     try {
-      const API_URL = import.meta.env.VITE_API_URL || '/api';
-      const response = await fetch(`${API_URL}/auth/register`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          email,
-          username,
-          password,
-          name: name || username,
-        }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Registration failed');
-      }
-
-      // Call success callback with user data and token
-      onSignUpSuccess(data.data.user, data.data.accessToken);
-    } catch (err: any) {
-      setError(err.message || 'An error occurred during registration');
+      const result = await signUp({ email, username, password, name: name || username });
+      logIn(result.user, result.accessToken);
+      navigate(destination, { replace: true });
+    } catch (err) {
+      setError(errorMessage(err, "Couldn't create your account. Check your connection and try again."));
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="signup-container">
-      <div className="signup-card">
-        <h1 className="signup-title">Create Account</h1>
-        <p className="signup-subtitle">Join Wordigo to track your progress</p>
+    <div className="page">
+      <main className="page-main auth-main">
+        <section className="entry">
+          <h1 className="entry-head">
+            <span className="entry-word">sign up</span>
+            <span className="entry-ipa">/ˈsaɪn ˌʌp/</span>
+            <span className="entry-pos">verb</span>
+          </h1>
+          <span className="entry-def">: to open an account, so your scores, hints and history are kept</span>
 
-        {error && (
-          <div className="error-message">
-            {error}
+          <form onSubmit={handleSubmit} noValidate>
+            <label className="field">
+              <span className="field-label">email</span>
+              <input
+                type="email"
+                className="text-field"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                disabled={isLoading}
+                autoComplete="email"
+                required
+              />
+            </label>
+
+            <label className="field">
+              <span className="field-label">username (3 to 20 letters, numbers or underscores)</span>
+              <input
+                type="text"
+                className="text-field"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                disabled={isLoading}
+                autoComplete="username"
+                autoCapitalize="none"
+                required
+              />
+            </label>
+
+            <label className="field">
+              <span className="field-label">display name (optional)</span>
+              <input
+                type="text"
+                className="text-field"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={isLoading}
+                autoComplete="name"
+              />
+            </label>
+
+            <label className="field">
+              <span className="field-label">password (at least 8 characters)</span>
+              <input
+                type="password"
+                className="text-field"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                disabled={isLoading}
+                autoComplete="new-password"
+                required
+              />
+            </label>
+
+            <label className="field">
+              <span className="field-label">password, again</span>
+              <input
+                type="password"
+                className="text-field"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                disabled={isLoading}
+                autoComplete="new-password"
+                required
+              />
+            </label>
+
+            {error && <p className="page-status is-error" role="alert">{error}</p>}
+
+            <div className="button-row">
+              <button type="submit" className="text-button is-primary" disabled={isLoading}>
+                {isLoading ? 'creating your account…' : 'sign up'}
+              </button>
+            </div>
+          </form>
+
+          {/* Shown only when Google sign-in is set up on the server */}
+          <GoogleSignIn
+            onSignedIn={(result) => {
+              logIn(result.user, result.accessToken);
+              navigate(destination, { replace: true });
+            }}
+          />
+        </section>
+
+        <section className="entry">
+          <span className="entry-note">Already have an account?</span>
+          <div className="button-row">
+            <Link className="text-button" to="/login" state={state}>log in</Link>
+            <Link className="text-button" to="/">keep playing as a guest</Link>
           </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="signup-form">
-          <div className="form-group">
-            <label htmlFor="email" className="form-label">Email</label>
-            <input
-              type="email"
-              id="email"
-              className="form-input"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              disabled={isLoading}
-              required
-            />
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="username" className="form-label">Username</label>
-            <input
-              type="text"
-              id="username"
-              className="form-input"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="wordmaster123"
-              disabled={isLoading}
-              required
-            />
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="name" className="form-label">Display Name (Optional)</label>
-            <input
-              type="text"
-              id="name"
-              className="form-input"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Your Name"
-              disabled={isLoading}
-            />
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="password" className="form-label">Password</label>
-            <input
-              type="password"
-              id="password"
-              className="form-input"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 8 characters"
-              disabled={isLoading}
-              required
-            />
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="confirmPassword" className="form-label">Confirm Password</label>
-            <input
-              type="password"
-              id="confirmPassword"
-              className="form-input"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="Re-enter password"
-              disabled={isLoading}
-              required
-            />
-          </div>
-
-          <button
-            type="submit"
-            className="signup-button"
-            disabled={isLoading}
-          >
-            {isLoading ? 'Creating Account...' : 'Sign Up'}
-          </button>
-        </form>
-
-        <div className="signup-footer">
-          Already have an account?{' '}
-          <button
-            className="switch-link"
-            onClick={onSwitchToLogin}
-            disabled={isLoading}
-          >
-            Log In
-          </button>
-        </div>
-      </div>
+        </section>
+      </main>
     </div>
   );
 };

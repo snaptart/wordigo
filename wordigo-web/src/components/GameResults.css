@@ -1,182 +1,60 @@
-.game-results {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  min-height: 100vh;
-  padding: var(--spacing-10) var(--spacing-5);
-  text-align: center;
+/* The results of a game, set as a dictionary entry about the player. The
+   entry itself is the shared dictionary-page look (page.css); this is what
+   the results add to it. */
+
+/* What the player did, as the numbered senses of their entry */
+.results-senses {
+  margin: var(--spacing-3) 0 0;
+  padding-left: 1.6em;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-lg);
+  line-height: 1.5;
+  color: var(--color-text-primary);
 }
 
-.results-container {
-  max-width: var(--container-max-width-sm);
-  width: 100%;
+.results-senses li {
+  padding: var(--spacing-1) 0;
 }
 
-.results-title {
-  font-family: var(--font-primary);
-  font-size: var(--font-size-4xl);
+.results-senses li::marker {
+  font-family: var(--font-secondary);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-tertiary);
+}
+
+.results-senses strong {
+  font-family: var(--font-secondary);
   font-weight: var(--font-weight-bold);
   color: var(--color-text-black);
-  margin-top: 0;
-  margin-bottom: var(--spacing-6);
-  letter-spacing: var(--letter-spacing-wider);
 }
 
-.game-mode-badge {
-  display: inline-block;
-  margin-bottom: var(--spacing-4);
-  padding: var(--spacing-2) var(--spacing-4);
-  background: var(--color-yellow);
-  border-radius: var(--radius-2xl);
-  box-shadow: var(--shadow-sm);
+/* The score is the first thing looked for */
+.results-senses .results-score {
+  font-size: var(--font-size-2xl);
 }
 
-.badge-text {
-  font-family: var(--font-primary);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-black);
-  text-transform: uppercase;
-  letter-spacing: var(--letter-spacing-wider);
+/* The words missed: an entry each */
+.results-missed {
+  list-style: none;
+  margin: var(--spacing-2) 0 0;
+  padding: 0;
 }
 
-.final-score {
-  margin-bottom: var(--spacing-6);
-  padding: var(--spacing-6);
-  background: var(--color-white);
-  border: none;
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-base);
+.results-missed-word {
+  padding: var(--spacing-3) 0;
+  border-bottom: var(--border-width-thin) solid var(--color-rule);
 }
 
-.score-label {
-  font-family: var(--font-primary);
-  font-size: var(--font-size-base);
-  color: var(--color-text-secondary);
-  margin-bottom: var(--spacing-2);
+.results-missed-word:last-child {
+  border-bottom: none;
 }
 
-.score-value {
-  font-family: var(--font-primary);
-  font-size: var(--font-size-5xl);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-text-black);
-  line-height: 1;
-}
-
-.results-breakdown {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-3);
-  margin-bottom: var(--spacing-6);
-}
-
-.breakdown-item {
-  padding: var(--spacing-4);
-  background: var(--color-white);
-  border: none;
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-base);
-  text-align: left;
-}
-
-.breakdown-label {
-  font-family: var(--font-primary);
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-  margin-bottom: var(--spacing-1);
-}
-
-.breakdown-value {
-  font-family: var(--font-primary);
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-black);
-  margin-bottom: var(--spacing-1);
-}
-
-.breakdown-points {
-  font-family: var(--font-primary);
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-  font-weight: var(--font-weight-normal);
-}
-
-.breakdown-divider {
-  display: none;
-}
-
-.play-again-button {
-  width: 100%;
-  padding: var(--spacing-5);
-  font-family: var(--font-primary);
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-black);
-  background: var(--color-white);
-  border: none;
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  transition: all var(--transition-base);
-  box-shadow: var(--shadow-base);
-}
-
-.play-again-button:hover {
-  transform: translateY(-4px);
-  box-shadow: var(--shadow-lg);
-  background: var(--color-bg-hover);
-}
-
-.play-again-button:active {
-  transform: translateY(-2px);
+.results-missed-word .entry-def {
+  margin-top: 0.25em;
 }
 
 @media (max-width: 768px) {
-  .game-results {
-    padding: var(--spacing-4) var(--spacing-4);
-  }
-
-  .results-title {
-    font-size: var(--font-size-2xl);
-    margin-bottom: var(--spacing-4);
-  }
-
-  .final-score {
-    padding: var(--spacing-4);
-    margin-bottom: var(--spacing-4);
-  }
-
-  .score-label {
-    font-size: var(--font-size-sm);
-  }
-
-  .score-value {
-    font-size: var(--font-size-4xl);
-  }
-
-  .results-breakdown {
-    gap: var(--spacing-2);
-    margin-bottom: var(--spacing-4);
-  }
-
-  .breakdown-item {
-    padding: var(--spacing-3);
-  }
-
-  .breakdown-label {
-    font-size: var(--font-size-xs);
-  }
-
-  .breakdown-value {
-    font-size: var(--font-size-base);
-  }
-
-  .breakdown-points {
-    font-size: var(--font-size-xs);
-  }
-
-  .play-again-button {
-    padding: var(--spacing-4);
+  .results-senses {
     font-size: var(--font-size-base);
   }
 }

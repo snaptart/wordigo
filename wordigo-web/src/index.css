@@ -6,6 +6,7 @@
 @import './styles/variables.css';
 @import './styles/components.css';
 @import './styles/utilities.css';
+@import './styles/page.css';
 
 /* ==================== GLOBAL RESET ==================== */
 
@@ -37,4 +38,27 @@ body {
   min-height: 100vh;
   overflow-x: hidden;
   width: 100%;
+}
+
+/* ==================== KEYBOARD FOCUS ==================== */
+
+/* A clear ring on whatever the keyboard is on. Shown for keyboard use only
+   (:focus-visible), so a mouse click or tap does not leave an outline behind. */
+:focus-visible {
+  outline: var(--border-width-base) solid var(--color-border-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

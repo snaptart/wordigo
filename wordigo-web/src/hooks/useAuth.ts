@@ -1,7 +1,5 @@
-import { useState, useEffect } from 'react';
-import { AUTH_EXPIRED_EVENT } from '../services/api';
-
-export type AuthState = 'login' | 'signup' | 'authenticated' | 'guest';
+import { createContext, useContext, useState, useEffect } from 'react';
+import { AUTH_EXPIRED_EVENT, logOut } from '../services/api';
 
 export interface User {
   id: number;
@@ -9,92 +7,96 @@ export interface User {
   username: string;
   name?: string;
   profilePicture?: string;
+  emailVerified?: boolean;
+  createdAt?: string;
 }
 
-export function useAuth() {
-  const [authState, setAuthState] = useState<AuthState>('login');
-  const [user, setUser] = useState<User | null>(null);
-  const [accessToken, setAccessToken] = useState<string | null>(null);
+/** Who is playing, and how to change that. Shared by every page through AuthProvider. */
+export interface AuthValue {
+  /** The logged-in player, or null for a guest */
+  user: User | null;
+  isAuthenticated: boolean;
+  isGuest: boolean;
+  /** Record a successful log in or sign up */
+  logIn: (user: User, accessToken: string) => void;
+  logOut: () => void;
+  updateUser: (user: User) => void;
+}
 
-  // Check for existing auth on mount
-  useEffect(() => {
-    const storedToken = localStorage.getItem('wordigo_access_token');
-    const storedUser = localStorage.getItem('wordigo_user');
+const ACCESS_TOKEN_KEY = 'wordigo_access_token';
+const USER_KEY = 'wordigo_user';
 
-    if (storedToken && storedUser) {
-      try {
-        setAccessToken(storedToken);
-        setUser(JSON.parse(storedUser));
-        setAuthState('authenticated');
-      } catch (err) {
-        // Invalid stored data, clear it
-        localStorage.removeItem('wordigo_access_token');
-        localStorage.removeItem('wordigo_user');
-      }
-    }
-  }, []);
+/** The login kept on this device, if there is a usable one. */
+function readStoredUser(): User | null {
+  try {
+    const token = localStorage.getItem(ACCESS_TOKEN_KEY);
+    const storedUser = localStorage.getItem(USER_KEY);
+    if (!token || !storedUser) return null;
+    return JSON.parse(storedUser) as User;
+  } catch {
+    // Unreadable: treat as logged out and clear it
+    clearStoredLogin();
+    return null;
+  }
+}
+
+function clearStoredLogin() {
+  try {
+    localStorage.removeItem(ACCESS_TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+  } catch {
+    // Nothing more to do
+  }
+}
+
+/**
+ * The state behind AuthProvider. Everyone is a guest unless this device holds
+ * a login; logging in and signing up are pages, not states.
+ */
+export function useAuthState(): AuthValue {
+  // Read once, before the first render, so a logged-in player never flashes
+  // through a guest screen
+  const [user, setUser] = useState<User | null>(readStoredUser);
 
   // The API layer signals when a login can no longer be refreshed; from then
   // on the player is a guest (stored credentials are already cleared)
   useEffect(() => {
-    const handleAuthExpired = () => {
-      setUser(null);
-      setAccessToken(null);
-      setAuthState('guest');
-    };
+    const handleAuthExpired = () => setUser(null);
 
     window.addEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
   }, []);
 
-  const handleLoginSuccess = (userData: User, token: string) => {
-    setUser(userData);
-    setAccessToken(token);
-    setAuthState('authenticated');
-    localStorage.setItem('wordigo_access_token', token);
-    localStorage.setItem('wordigo_user', JSON.stringify(userData));
-  };
-
-  const handleSignUpSuccess = (userData: User, token: string) => {
-    setUser(userData);
-    setAccessToken(token);
-    setAuthState('authenticated');
-    localStorage.setItem('wordigo_access_token', token);
-    localStorage.setItem('wordigo_user', JSON.stringify(userData));
-  };
-
-  const handleLogout = () => {
-    setUser(null);
-    setAccessToken(null);
-    setAuthState('login');
-    localStorage.removeItem('wordigo_access_token');
-    localStorage.removeItem('wordigo_user');
-  };
-
-  const handleContinueAsGuest = () => {
-    setAuthState('guest');
-  };
-
-  const handleUpdateProfile = (updatedUser: User) => {
-    setUser(updatedUser);
-    localStorage.setItem('wordigo_user', JSON.stringify(updatedUser));
-  };
-
-  const switchToLogin = () => setAuthState('login');
-  const switchToSignup = () => setAuthState('signup');
-
   return {
-    authState,
     user,
-    accessToken,
-    isAuthenticated: authState === 'authenticated',
-    isGuest: authState === 'guest',
-    handleLoginSuccess,
-    handleSignUpSuccess,
-    handleLogout,
-    handleContinueAsGuest,
-    handleUpdateProfile,
-    switchToLogin,
-    switchToSignup,
+    isAuthenticated: user !== null,
+    isGuest: user === null,
+    logIn: (userData, accessToken) => {
+      localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
+      localStorage.setItem(USER_KEY, JSON.stringify(userData));
+      setUser(userData);
+    },
+    logOut: () => {
+      // Tell the server to forget the refresh token; the player is logged out
+      // here whether or not that request gets through
+      void logOut();
+      clearStoredLogin();
+      setUser(null);
+    },
+    updateUser: (updatedUser) => {
+      localStorage.setItem(USER_KEY, JSON.stringify(updatedUser));
+      setUser(updatedUser);
+    },
   };
+}
+
+export const AuthContext = createContext<AuthValue | null>(null);
+
+/** Who is playing. Must be used inside AuthProvider. */
+export function useAuth(): AuthValue {
+  const value = useContext(AuthContext);
+  if (!value) {
+    throw new Error('useAuth must be used inside AuthProvider');
+  }
+  return value;
 }

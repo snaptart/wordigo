@@ -1,0 +1,21 @@
+{
+  "name": "de·find·able",
+  "short_name": "de·find·able",
+  "description": "A dictionary game: a word, four definitions, pick the right one.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fcfbf9",
+  "theme_color": "#fcfbf9",
+  "categories": ["games", "education"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Daily challenge", "url": "/daily" },
+    { "name": "Sprint", "url": "/sprint" }
+  ]
+}

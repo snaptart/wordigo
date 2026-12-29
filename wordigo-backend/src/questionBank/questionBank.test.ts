@@ -260,10 +260,21 @@ test('generated questions are complete and only use the main sense', () => {
     }
   }
 
-  // "yawl" is asked once, for its main sense, never for the wailing-cry sense
+  // "yawl" is asked for its main sense only, never for the wailing-cry sense:
+  // once the classic way, and once turned round ("which word is this?")
   const yawlQuestions = questions.filter(q => options.get(q.senseId)!.word === 'yawl');
-  assert.equal(yawlQuestions.length, 1);
+  assert.deepEqual(yawlQuestions.map(q => q.questionType).sort(), ['definition', 'word']);
+  assert.equal(new Set(yawlQuestions.map(q => q.senseId)).size, 1);
   assert.match(options.get(yawlQuestions[0].senseId)!.definition, /oars/);
+
+  // Building only the classic type gives the classic questions and nothing else
+  const classicOnly = generateQuestionBank(boatLexicon(), { seed: 1, types: ['definition'] });
+  assert.ok(classicOnly.questions.every(q => q.questionType === 'definition'));
+  assert.deepEqual(
+    classicOnly.questions.map(q => [q.senseId, q.distractorSenseIds]),
+    questions.filter(q => q.questionType === 'definition').map(q => [q.senseId, q.distractorSenseIds]),
+    'the other types do not change which wrong answers a classic question gets'
+  );
   assert.equal(report.rejectedByReason['not the main sense of the word'], 1);
   assert.equal(report.rejectedByReason['proper noun or abbreviation'], 1);
 });

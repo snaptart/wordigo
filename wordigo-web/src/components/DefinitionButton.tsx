@@ -1,122 +1,137 @@
+import type { ReactNode } from 'react';
+import type { OptionDetail } from '../types/index';
 import './DefinitionButton.css';
 
-/**
- * Convert syllables array to dot-separated format (e.g., ["a", "ban", "don"] => "a·ban·don")
- */
-function syllablesToDots(syllables: string[] | undefined): string | undefined {
-  if (!syllables || syllables.length === 0) return undefined;
-  return syllables.join('·');
-}
-
 interface DefinitionButtonProps {
+  /** The option's text: a definition, or a word when `showsWord` is set */
   definition: string;
+  /** The option is a word to choose, not a definition (pick the word, pick the opposite) */
+  showsWord?: boolean;
   onClick: () => void;
   isSelected: boolean;
   isCorrect?: boolean;
   isIncorrect?: boolean;
   disabled: boolean;
-  strategy?: string;
-  difficultyBand?: number | null;
-  overallDifficultyScore?: number | null;
-  simpleCategory?: string | null;
-  word?: string;
-  syllables?: string | string[]; // Can be formatted string or array
-  pos?: string;
-  posName?: string;
-  ipa?: string;
-  showMetadata?: boolean;
+  /** The dictionary entry behind this definition, once the server has sent it */
+  detail?: OptionDetail;
   isWinnowed?: boolean;
+  /** Show how the question was built (band, the rule behind each wrong answer). For tuning, not for players. */
+  showDebug?: boolean;
+}
+
+/** Turn "level3_sibling" into "Level3 Sibling". */
+function formatStrategy(strategy: string | undefined): string {
+  if (!strategy) return '';
+  return strategy
+    .split('_')
+    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+/** An example sentence with the word itself picked out, when the sentence uses it. */
+function highlightWord(example: string, word: string): ReactNode {
+  const stem = word.toLowerCase().replace(/(?:e|es|ed|ing|s|y)$/, '');
+  if (stem.length < 3) return example;
+
+  const escaped = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`\\b${escaped}[a-z]*`, 'i').exec(example);
+  if (!match) return example;
+
+  return (
+    <>
+      {example.slice(0, match.index)}
+      <strong>{match[0]}</strong>
+      {example.slice(match.index + match[0].length)}
+    </>
+  );
 }
 
 export default function DefinitionButton({
   definition,
+  showsWord = false,
   onClick,
   isSelected,
   isCorrect,
   isIncorrect,
   disabled,
-  strategy,
-  difficultyBand,
-  overallDifficultyScore,
-  simpleCategory,
-  word,
-  syllables,
-  pos,
-  posName,
-  ipa,
-  showMetadata = true,
+  detail,
   isWinnowed = false,
+  showDebug = false,
 }: DefinitionButtonProps) {
-  const getClassName = () => {
-    let className = 'definition-button';
-    if (isCorrect) className += ' correct';
-    if (isIncorrect) className += ' incorrect';
-    if (isSelected && !isCorrect && !isIncorrect) className += ' selected';
-    if (disabled) className += ' disabled';
-    if (isWinnowed) className += ' winnowed';
-    return className;
-  };
+  const classNames = ['definition-button'];
+  if (isCorrect) classNames.push('correct');
+  if (isIncorrect) classNames.push('incorrect');
+  if (isSelected && !isCorrect && !isIncorrect) classNames.push('selected');
+  if (disabled) classNames.push('disabled');
+  if (isWinnowed) classNames.push('winnowed');
+  if (detail) classNames.push('revealed');
 
-  const formatStrategy = (strat: string | undefined) => {
-    if (!strat) return '';
-    // Convert snake_case to Title Case
-    return strat
-      .split('_')
-      .map(w => w.charAt(0).toUpperCase() + w.slice(1))
-      .join(' ');
-  };
+  // Right and wrong are marked with a symbol and words, not colour alone
+  const mark = isCorrect ? (
+    <span className="answer-mark answer-mark-correct">
+      <span aria-hidden="true">✓</span>
+      <span className="visually-hidden">Correct answer: </span>
+    </span>
+  ) : isIncorrect ? (
+    <span className="answer-mark answer-mark-incorrect">
+      <span aria-hidden="true">✗</span>
+      <span className="visually-hidden">Your answer, incorrect: </span>
+    </span>
+  ) : null;
 
-  // When metadata is OFF, show only the definition
-  if (!showMetadata) {
+  // Before the entries are revealed: just the definition, or just the word
+  if (!detail) {
     return (
-      <button
-        className={getClassName()}
-        onClick={onClick}
-        disabled={disabled}
-      >
+      <button className={classNames.join(' ')} onClick={onClick} disabled={disabled}>
         <div className="definition-content">
-          <span className="definition-text">: {definition}</span>
+          {showsWord
+            ? <span className="definition-text option-word">{mark}{definition}</span>
+            : <span className="definition-text">{mark}: {definition}</span>}
         </div>
       </button>
     );
   }
 
-  // When metadata is ON, show dictionary-style format
-  // Format syllables: convert array to dot-separated or use as-is
-  const displaySyllables = Array.isArray(syllables)
-    ? syllablesToDots(syllables)
-    : syllables;
+  const headword = detail.formattedSyllables || detail.syllables?.join('·') || detail.word;
+  const isAnswer = detail.strategy === 'correct';
 
   return (
-    <button
-      className={getClassName()}
-      onClick={onClick}
-      disabled={disabled}
-    >
+    <button className={classNames.join(' ')} onClick={onClick} disabled={disabled}>
       <div className="definition-content dictionary-style">
-        {/* Word with syllables (bold, sans-serif) - use syllables if available, otherwise word */}
-        {(displaySyllables || word) && (
-          <span className="dict-word">{displaySyllables || word}</span>
+        {mark}
+        {headword && <span className="dict-word">{headword}</span>}
+        {detail.ipa && <span className="dict-ipa">{detail.ipa}</span>}
+        {(detail.posName || detail.pos) && <span className="dict-pos">{detail.posName || detail.pos}</span>}
+
+        {showDebug && (
+          <span className="dict-metadata">
+            [{[
+              detail.simpleCategory,
+              formatStrategy(detail.strategy),
+              `Band ${detail.difficultyBand ?? 'N/A'}`,
+              detail.overallDifficultyScore?.toFixed(1) ?? 'N/A',
+            ].filter(Boolean).join(', ')}]
+          </span>
         )}
 
-        {/* IPA (serif, plain text - no delimiters) */}
-        {ipa && <span className="dict-ipa">{ipa}</span>}
+        {/* An option that was a word is revealed with what that word means */}
+        <span className="definition-text">: {showsWord ? detail.definition ?? '' : definition}</span>
 
-        {/* POS (italic) - use full name if available, otherwise abbreviation */}
-        {(posName || pos) && <span className="dict-pos">{posName || pos}</span>}
+        {isAnswer && detail.examples && detail.examples.length > 0 && (
+          <span className="entry-examples">
+            {detail.examples.map((example, index) => (
+              <span className="entry-example" key={index}>
+                {highlightWord(example, detail.word)}
+              </span>
+            ))}
+          </span>
+        )}
 
-        {/* Metadata in brackets - compact format: [Category, Strategy, Band X, Y.Z] */}
-        <span className="dict-metadata">
-          [{[
-            simpleCategory,
-            formatStrategy(strategy),
-            `Band ${difficultyBand ?? 'N/A'}`,
-            overallDifficultyScore?.toFixed(1) ?? 'N/A',
-          ].filter(Boolean).join(', ')}]
-        </span>
-
-        {/* Definition  */}
-        <span className="definition-text">: {definition}</span>
+        {isAnswer && detail.synonyms && detail.synonyms.length > 0 && (
+          <span className="entry-synonyms">
+            <span className="entry-label">synonyms</span> {detail.synonyms.join(', ')}
+          </span>
+        )}
       </div>
     </button>
   );

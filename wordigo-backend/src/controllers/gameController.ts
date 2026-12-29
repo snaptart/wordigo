@@ -16,12 +16,22 @@ import {
   completeGame,
   getDifficultyPresets,
   fetchNextBatch,
+  getCurrentGame,
+  decideRisk,
+  grantExtraStrike,
+  useHintCredit,
+  GAME_MODES,
+  GameMode,
   GameError,
   GameCaller,
   CompleteReason
 } from '../services/gameService';
+import { DailyError } from '../services/dailyService';
+import { PlanRequiredError } from '../services/planService';
 
-const COMPLETE_REASONS: CompleteReason[] = ['completed', 'timeout', 'strikes', 'quit'];
+// What a client may say ended a game. Striking out is decided by the server alone,
+// and the server checks the rest against its own clock and record.
+const COMPLETE_REASONS: CompleteReason[] = ['completed', 'timeout', 'quit'];
 
 /**
  * Who is calling: the logged-in user (set by the auth middleware from a
@@ -44,7 +54,7 @@ function getCaller(req: Request): GameCaller {
  * and a message that is safe to show; anything else is a 500.
  */
 function sendError(res: Response, error: unknown, fallbackMessage: string) {
-  if (error instanceof GameError) {
+  if (error instanceof GameError || error instanceof DailyError || error instanceof PlanRequiredError) {
     return res.status(error.status).json({
       success: false,
       error: error.message,
@@ -152,19 +162,30 @@ export async function start(req: Request, res: Response) {
     const caller = getCaller(req);
 
     // Validate required fields
-    if (!difficulty || typeof difficulty !== 'string' || !caller.sessionId) {
+    // The daily challenge, placement and packs choose their own words, so they take no difficulty
+    const needsDifficulty = !['daily', 'placement', 'pack', 'review'].includes(req.body.mode);
+
+    if ((needsDifficulty && (!difficulty || typeof difficulty !== 'string')) || !caller.sessionId) {
       return res.status(400).json({
         success: false,
         error: 'Missing required fields: difficulty and sessionId',
       });
     }
 
-    // The game is attributed to the logged-in user from their token, if any
+    // The game is attributed to the logged-in user from their token, if any.
+    // `settings` and `startBand` are a guest's device settings; an account's
+    // own saved preferences are used instead when the caller is logged in.
     const gameData = await startGame({
       difficulty,
       userId: caller.userId,
       sessionId: caller.sessionId,
       timerEnabled,
+      mode: GAME_MODES.includes(req.body.mode) ? (req.body.mode as GameMode) : undefined,
+      deviceSettings: req.body.settings && typeof req.body.settings === 'object' ? req.body.settings : undefined,
+      startBand: req.body.startBand,
+      durationSeconds: req.body.durationSeconds,
+      packKey: req.body.packKey,
+      reviewSenseIds: req.body.senseIds,
     });
 
     res.json({
@@ -173,6 +194,26 @@ export async function start(req: Request, res: Response) {
     });
   } catch (error) {
     sendError(res, error, 'Failed to start game');
+  }
+}
+
+/**
+ * GET /api/game/current?mode=endless
+ * The caller's open run in a mode, ready to carry on, or null. This is what
+ * lets a refresh or the back button leave a run intact.
+ */
+export async function current(req: Request, res: Response) {
+  try {
+    const mode = typeof req.query.mode === 'string' && GAME_MODES.includes(req.query.mode as GameMode)
+      ? req.query.mode
+      : 'endless';
+
+    res.json({
+      success: true,
+      data: { game: await getCurrentGame(getCaller(req), mode) },
+    });
+  } catch (error) {
+    sendError(res, error, 'Failed to look for a game in progress');
   }
 }
 
@@ -266,16 +307,64 @@ export async function divulge(req: Request, res: Response) {
 }
 
 /**
+ * POST /api/game/risk
+ * Take a risk word (the reply carries the question) or pass on it.
+ */
+export async function risk(req: Request, res: Response) {
+  try {
+    const gameId = Number(req.body.gameId);
+    const historyId = Number(req.body.historyId);
+
+    if (!Number.isInteger(gameId) || !Number.isInteger(historyId) || typeof req.body.accept !== 'boolean') {
+      return res.status(400).json({
+        success: false,
+        error: 'Missing required fields: gameId, historyId and accept',
+      });
+    }
+
+    const result = await decideRisk({ gameId, historyId, accept: req.body.accept }, getCaller(req));
+
+    res.json({
+      success: true,
+      data: result,
+    });
+  } catch (error) {
+    sendError(res, error, 'Failed to settle the risk word');
+  }
+}
+
+/**
+ * POST /api/game/extra-strike   { gameId }
+ * POST /api/game/hint-credit    { gameId }
+ * The sponsor slot's spare strike, and spending a bought hint credit.
+ */
+export async function extraStrike(req: Request, res: Response) {
+  try {
+    const gameId = Number(req.body.gameId);
+    if (!Number.isInteger(gameId)) {
+      return res.status(400).json({ success: false, error: 'Missing required field: gameId' });
+    }
+
+    const result = req.path.endsWith('/hint-credit')
+      ? await useHintCredit({ gameId }, getCaller(req))
+      : await grantExtraStrike({ gameId }, getCaller(req));
+
+    res.json({ success: true, data: result });
+  } catch (error) {
+    sendError(res, error, 'Failed to change the game');
+  }
+}
+
+/**
  * POST /api/game/complete
  * Complete a game and get final score
  */
 export async function complete(req: Request, res: Response) {
   try {
     const gameId = Number(req.body.gameId);
-    const timeRemaining = Number(req.body.timeRemaining) || 0;
     const reason: CompleteReason = COMPLETE_REASONS.includes(req.body.reason)
       ? req.body.reason
-      : 'completed';
+      : 'quit';
 
     // Validate required fields
     if (!Number.isInteger(gameId)) {
@@ -288,7 +377,6 @@ export async function complete(req: Request, res: Response) {
     const result = await completeGame(
       {
         gameId,
-        timeRemaining,
         reason,
       },
       getCaller(req)

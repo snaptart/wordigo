@@ -3,13 +3,33 @@ import './WordLookup.css';
 import PageHeader from './PageHeader';
 import { lookupWord } from '../services/api';
 import type { WordLookupResponse } from '../services/api';
+import axios from 'axios';
 
-interface WordLookupProps {
-  onBack: () => void;
-  onMenuClick: () => void;
+type Definitions = WordLookupResponse['definitions'];
+
+// Nouns first, then verbs, adjectives (two kinds in the data) and adverbs
+const POS_ORDER = ['n', 'v', 'a', 's', 'r'];
+
+/** The definitions grouped by part of speech, in dictionary order. */
+function groupByPartOfSpeech(definitions: Definitions): Array<{ pos: string; posName: string; definitions: Definitions }> {
+  const groups = new Map<string, Definitions>();
+  for (const definition of definitions) {
+    // Head and satellite adjectives are one part of speech to a reader
+    const pos = definition.pos === 's' ? 'a' : definition.pos;
+    const group = groups.get(pos);
+    if (group) group.push(definition);
+    else groups.set(pos, [definition]);
+  }
+
+  return Array.from(groups.entries())
+    .sort(([a], [b]) => {
+      const rank = (pos: string) => (POS_ORDER.includes(pos) ? POS_ORDER.indexOf(pos) : POS_ORDER.length);
+      return rank(a) - rank(b);
+    })
+    .map(([pos, group]) => ({ pos, posName: group[0].posName, definitions: group }));
 }
 
-const WordLookup: React.FC<WordLookupProps> = ({ onBack, onMenuClick }) => {
+const WordLookup: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [wordDetails, setWordDetails] = useState<WordLookupResponse | null>(null);
@@ -18,215 +38,103 @@ const WordLookup: React.FC<WordLookupProps> = ({ onBack, onMenuClick }) => {
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!searchQuery.trim()) {
-      setError('Please enter a word to search');
-      return;
-    }
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return;
 
     setIsSearching(true);
     setError(null);
     setWordDetails(null);
 
     try {
-      const response = await lookupWord(searchQuery.trim());
-      setWordDetails(response);
-      setIsSearching(false);
-    } catch (err: any) {
-      if (err.response?.status === 404) {
-        setError('Word not found in our dictionary. Please try another word.');
-      } else {
-        setError('Failed to find word. Please try again.');
-      }
+      setWordDetails(await lookupWord(query));
+    } catch (err) {
+      setError(
+        axios.isAxiosError(err) && err.response?.status === 404
+          ? `“${query}” is not in this dictionary. Check the spelling, or try another word.`
+          : "Couldn't look that up. Check your connection and try again."
+      );
+    } finally {
       setIsSearching(false);
     }
   };
 
-  const getDifficultyColor = (difficulty?: string) => {
-    switch (difficulty) {
-      case 'easy':
-        return '#10b981';
-      case 'intermediate':
-        return '#f59e0b';
-      case 'hard':
-        return '#ef4444';
-      default:
-        return '#6b7280';
-    }
-  };
-
-  const groupDefinitionsByPOS = (definitions: WordLookupResponse['definitions']) => {
-    const grouped: Record<string, typeof definitions> = {};
-
-    definitions.forEach(def => {
-      if (!grouped[def.pos]) {
-        grouped[def.pos] = [];
-      }
-      grouped[def.pos].push(def);
-    });
-
-    // Sort by POS order: noun, verb, adjective, adverb
-    const posOrder = ['n', 'v', 'a', 's', 'r'];
-    const sorted: Record<string, typeof definitions> = {};
-
-    posOrder.forEach(pos => {
-      if (grouped[pos]) {
-        sorted[pos] = grouped[pos];
-      }
-    });
-
-    // Add any remaining POS types
-    Object.keys(grouped).forEach(pos => {
-      if (!sorted[pos]) {
-        sorted[pos] = grouped[pos];
-      }
-    });
-
-    return sorted;
-  };
+  const history = wordDetails?.userHistory;
+  const headword = wordDetails?.pronunciation?.formattedSyllables || wordDetails?.word;
 
   return (
-    <div className="word-lookup-page">
-      <PageHeader
-        title="Word Lookup"
-        onBack={onBack}
-        onMenuClick={onMenuClick}
-      />
+    <div className="page">
+      <PageHeader title="word look·up" />
 
-      <main className="word-lookup-main">
-        {error && (
-          <div className="word-lookup-content">
-            <div className="message error-message">
-              {error}
-            </div>
-          </div>
+      <main className="page-main">
+        <form className="lookup-form" onSubmit={handleSearch} role="search">
+          <label className="field lookup-field">
+            <span className="field-label">look up a word</span>
+            <input
+              type="search"
+              className="text-field"
+              placeholder="type a word…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              disabled={isSearching}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+          </label>
+          <button type="submit" className="text-button is-primary" disabled={isSearching || !searchQuery.trim()}>
+            {isSearching ? 'looking…' : 'look up'}
+          </button>
+        </form>
+
+        {error && <p className="page-status is-error" role="alert">{error}</p>}
+
+        {!wordDetails && !error && !isSearching && (
+          <p className="page-empty">Every meaning of a word, with examples, and how you have done with it in play.</p>
         )}
 
-        {isSearching ? (
-          <div className="word-lookup-content">
-            <div className="word-lookup-loading">
-              <div className="word-lookup-spinner"></div>
-              <p>Looking up word...</p>
-            </div>
-          </div>
-        ) : (
-          <div className="word-lookup-content">
-            {/* Search Section */}
-            <div className="word-lookup-section">
-              <h2 className="section-title">Search Dictionary</h2>
-              <p className="section-description">
-                Look up any word to see its definition, examples, and your game history with it.
-              </p>
-              <form className="word-lookup-search-form" onSubmit={handleSearch}>
-                <input
-                  type="text"
-                  className="word-lookup-input"
-                  placeholder="Enter a word..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  disabled={isSearching}
-                />
-                <button
-                  type="submit"
-                  className="primary-button"
-                  disabled={isSearching || !searchQuery.trim()}
-                >
-                  {isSearching ? 'Searching...' : 'Search'}
-                </button>
-              </form>
-            </div>
-
-            {/* Word Details */}
-            {wordDetails && (
-              <div className="word-lookup-details">
-                {/* User History - moved to top */}
-                {wordDetails.userHistory && (
-                  <div className="word-lookup-history">
-                    <h3 className="word-lookup-subsection-title">Your History with this Word</h3>
-                    <div className="word-lookup-history-stats">
-                      <div className="word-lookup-stat">
-                        <span className="word-lookup-stat-label">Times Encountered</span>
-                        <span className="word-lookup-stat-value">{wordDetails.userHistory.timesEncountered}</span>
-                      </div>
-                      <div className="word-lookup-stat">
-                        <span className="word-lookup-stat-label">Times Correct</span>
-                        <span className="word-lookup-stat-value">{wordDetails.userHistory.timesCorrect}</span>
-                      </div>
-                      <div className="word-lookup-stat">
-                        <span className="word-lookup-stat-label">Success Rate</span>
-                        <span className="word-lookup-stat-value">
-                          {Math.round((wordDetails.userHistory.timesCorrect / wordDetails.userHistory.timesEncountered) * 100)}%
-                        </span>
-                      </div>
-                      {wordDetails.userHistory.lastSeen && (
-                        <div className="word-lookup-stat">
-                          <span className="word-lookup-stat-label">Last Seen</span>
-                          <span className="word-lookup-stat-value">
-                            {new Date(wordDetails.userHistory.lastSeen).toLocaleDateString()}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
+        {wordDetails && (
+          <>
+            {groupByPartOfSpeech(wordDetails.definitions).map((group, groupIndex) => (
+              <section key={group.pos} className="entry">
+                <h2 className="entry-head">
+                  <span className="entry-word">{headword}</span>
+                  {wordDetails.pronunciation?.ipa && <span className="entry-ipa">{wordDetails.pronunciation.ipa}</span>}
+                  <span className="entry-pos">{group.posName}</span>
+                </h2>
+                {groupIndex === 0 && wordDetails.difficulty && (
+                  <span className="entry-meta">[DIFFICULTY - {wordDetails.difficulty}]</span>
                 )}
 
-                {/* Dictionary Entry - Dictionary Style */}
-                <div className="dictionary-entry">
-                  {Object.entries(groupDefinitionsByPOS(wordDetails.definitions)).map(([pos, defs]) => (
-                    <div key={pos} className="dictionary-pos-section">
-                      {/* Headword with POS inline */}
-                      <div className="dictionary-headword-line">
-                        <span className="dictionary-word">{wordDetails.word}</span>
-                        {wordDetails.pronunciation?.ipa && (
-                          <span className="dictionary-pronunciation">{wordDetails.pronunciation.ipa}</span>
-                        )}
-                        <span className="dictionary-pos"> {defs[0].posName}</span>
-                        {wordDetails.difficulty && (
-                          <span
-                            className="dictionary-difficulty"
-                            style={{ backgroundColor: getDifficultyColor(wordDetails.difficulty) }}
-                          >
-                            {wordDetails.difficulty}
-                          </span>
-                        )}
+                <ol className="lookup-senses">
+                  {group.definitions.map((definition, index) => (
+                    <li key={definition.id} className="lookup-sense">
+                      <span className="lookup-sense-number" aria-hidden="true">{index + 1}</span>
+                      <div>
+                        <span className="entry-def lookup-sense-def">: {definition.definition}</span>
+                        {definition.example && <span className="entry-note">“{definition.example}”</span>}
                       </div>
-
-                      {/* Syllables if available */}
-                      {wordDetails.pronunciation?.formattedSyllables && (
-                        <div className="dictionary-syllables">
-                          {wordDetails.pronunciation.formattedSyllables}
-                        </div>
-                      )}
-
-                      {/* Definitions for this POS */}
-                      <div className="dictionary-definitions">
-                        {defs.map((def, index) => (
-                          <div key={def.id} className="dictionary-definition-item">
-                            <span className="dictionary-def-number">{index + 1}</span>
-                            <span className="dictionary-def-separator"> : </span>
-                            <span className="dictionary-def-text">{def.definition}</span>
-                            {def.example && (
-                              <div className="dictionary-def-example">
-                                <span className="dictionary-example-text">{def.example}</span>
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
+                    </li>
                   ))}
-                </div>
-              </div>
-            )}
+                </ol>
+              </section>
+            ))}
 
-            {/* Empty State */}
-            {!wordDetails && !error && (
-              <div className="word-lookup-empty">
-                <div className="word-lookup-empty-icon">📖</div>
-                <h3>Search for a Word</h3>
-                <p>Enter a word above to see its definition, examples, and your game history with it.</p>
-              </div>
+            {history && (
+              <section className="entry" aria-labelledby="lookup-history">
+                <h2 className="entry-head" id="lookup-history">
+                  <span className="entry-word entry-word-sub">you and this word</span>
+                </h2>
+                <span className="entry-meta">
+                  [{[
+                    `MET - ${history.timesEncountered} ${history.timesEncountered === 1 ? 'time' : 'times'}`,
+                    `RIGHT - ${history.timesCorrect}`,
+                    `SUCCESS - ${Math.round((history.timesCorrect / history.timesEncountered) * 100)}%`,
+                    history.lastSeen ? `LAST SEEN - ${new Date(history.lastSeen).toLocaleDateString()}` : null,
+                  ].filter(Boolean).join('; ')}]
+                </span>
+              </section>
             )}
-          </div>
+          </>
         )}
       </main>
     </div>

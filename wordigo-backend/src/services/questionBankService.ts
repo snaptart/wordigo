@@ -19,37 +19,105 @@ import prisma from '../utils/prisma';
 import type { BankOption } from '../questionBank/generator';
 import { ALL_COLLECTIONS } from '../questionBank/curation';
 import { drawFromPool, DISTRACTORS_PER_QUESTION } from '../questionBank/draw';
+import { rebuildPronunciationData } from '../utils/pronunciationBuilder';
+import {
+  QUESTION_TYPE_DEFINITION,
+  QUESTION_TYPE_NOT_MEANING,
+  QUESTION_TYPE_ANTONYM,
+  STRATEGY_TRUE_SENSE,
+  TRUE_MEANINGS_SHOWN,
+} from '../questionBank/questionTypes';
 
 export interface BankQuestionRequest {
-  /** Difficulty band 1-5 */
-  band: number;
+  /** Difficulty band 1-5. Any band if not given (a pack asks its words whatever their band). */
+  band?: number;
   count: number;
+  /** Only these words (a pack's list), by the sense each question is about */
+  onlySenseIds?: number[];
   /** Senses already used in this game */
   excludeSenseIds?: number[];
   /** Only words from one of these lexical domains (the player's Word Categories) */
   lexdomainIds?: number[];
   /** Only words up to this many letters */
   maxWordLength?: number;
+  /** Which kind of question (see questionBank/questionTypes.ts); the classic one if not given */
   questionType?: string;
 }
 
 /** An answer option as the game client receives it. */
 type ServedOption = Omit<BankOption, 'definition'> & { strategy: string };
 
-/** A banked question ready to send, in the shape the game client already understands. */
+/**
+ * A banked question ready to send.
+ *
+ * `correctWord` is the option that is the right pick and `wrongWords` the
+ * other three, whatever the type. For the classic type and 'word' the right
+ * pick is the word the question is about; for the others (pick the opposite,
+ * pick what is not a meaning) the question is about `subject` instead.
+ */
 export interface ServedQuestion {
+  questionType: string;
   correctWord: ServedOption & { goodDefinition: string };
   wrongWords: Array<ServedOption & { badDefinition: string }>;
+  /** The word the question is about, when that is not the right pick itself */
+  subject?: ServedOption & { definition: string };
+  /** Set by the game when the word is offered as a risk: what a right answer is multiplied by */
+  risk?: { multiplier: number };
   /** Suggested seconds to answer, from the length of the definition */
   timer: number;
   /** Which of the four positions holds the right answer (0-3) */
   defOrder: number;
+  /** The question's difficulty band (1-5): what a right answer is scored at */
+  band: number;
 }
 
 interface QuestionRow {
   senseid: number;
+  difficulty_band: number;
   distractor_sense_ids: number[];
   distractor_strategies: string[];
+  /** The right picks, for the types where that is not the word itself */
+  answer_sense_ids?: number[] | null;
+}
+
+/** The options one serving of a question shows: the right pick and three others. */
+interface DrawnQuestion {
+  /** The word the question is about (the bank row's sense) */
+  subjectId: number;
+  correctId: number;
+  wrong: Array<{ senseId: number; strategy: string }>;
+}
+
+function pickOne<T>(items: T[]): T {
+  return items[Math.floor(Math.random() * items.length)];
+}
+
+/**
+ * Choose what one serving of a banked question shows, by its type.
+ * Null if the row does not have what its type needs.
+ */
+function drawQuestion(row: QuestionRow, questionType: string): DrawnQuestion | null {
+  const pool = row.distractor_sense_ids.map((senseId, i) => ({ senseId, strategy: row.distractor_strategies[i] }));
+  const answers = row.answer_sense_ids ?? [];
+
+  if (questionType === QUESTION_TYPE_NOT_MEANING) {
+    // Three real meanings (the word's own sense and two more) and one that is not
+    if (answers.length === 0 || pool.length < TRUE_MEANINGS_SHOWN - 1) return null;
+    const others = drawFromPool(pool, () => STRATEGY_TRUE_SENSE, Math.random, TRUE_MEANINGS_SHOWN - 1);
+    return {
+      subjectId: row.senseid,
+      correctId: pickOne(answers),
+      wrong: [{ senseId: row.senseid, strategy: STRATEGY_TRUE_SENSE }, ...others],
+    };
+  }
+
+  if (questionType === QUESTION_TYPE_ANTONYM) {
+    if (answers.length === 0) return null;
+    return { subjectId: row.senseid, correctId: pickOne(answers), wrong: drawFromPool(pool, entry => entry.strategy) };
+  }
+
+  // The classic type, and 'word': the right pick is the word itself
+  return { subjectId: row.senseid, correctId: row.senseid, wrong: drawFromPool(pool, entry => entry.strategy) };
 }
 
 interface OptionRow {
@@ -91,29 +159,34 @@ export async function getBankQuestions(request: BankQuestionRequest): Promise<Se
 
     if (chosen.size === 0) return [];
 
-    // Draw each question's three wrong answers, then fetch every option needed in one go
-    const drawn = Array.from(chosen.values()).map(row => ({
-      senseId: row.senseid,
-      wrong: drawFromPool(
-        row.distractor_sense_ids.map((senseId, i) => ({ senseId, strategy: row.distractor_strategies[i] })),
-        entry => entry.strategy
-      ),
-    }));
+    const questionType = request.questionType || QUESTION_TYPE_DEFINITION;
+
+    // Draw what each question shows this time, then fetch every option needed in one go
+    const drawn = Array.from(chosen.values())
+      .map(row => drawQuestion(row, questionType))
+      .filter((question): question is DrawnQuestion => question !== null);
 
     const options = await fetchOptions(
-      drawn.flatMap(question => [question.senseId, ...question.wrong.map(entry => entry.senseId)])
+      drawn.flatMap(question => [question.subjectId, question.correctId, ...question.wrong.map(entry => entry.senseId)])
     );
+
+    const bandBySense = new Map(Array.from(chosen.values()).map(row => [row.senseid, row.difficulty_band]));
 
     const served: ServedQuestion[] = [];
     for (const question of drawn) {
-      const correct = options.get(question.senseId);
+      const correct = options.get(question.correctId);
+      const subject = options.get(question.subjectId);
       const wrong = question.wrong.map(entry => ({ entry, option: options.get(entry.senseId) }));
 
       // Should not happen (options are written before questions), but a
       // question with a missing option is skipped rather than served broken
-      if (!correct || wrong.length < DISTRACTORS_PER_QUESTION || wrong.some(w => !w.option)) continue;
+      if (!correct || !subject || wrong.length < DISTRACTORS_PER_QUESTION || wrong.some(w => !w.option)) continue;
 
       served.push({
+        questionType,
+        subject: question.subjectId !== question.correctId
+          ? { ...withoutDefinition(subject), strategy: 'subject', definition: subject.definition }
+          : undefined,
         correctWord: { ...withoutDefinition(correct), strategy: 'correct', goodDefinition: correct.definition },
         wrongWords: wrong.map(({ entry, option }) => ({
           ...withoutDefinition(option!),
@@ -124,6 +197,7 @@ export async function getBankQuestions(request: BankQuestionRequest): Promise<Se
         timer: correct.definition.length < 40 ? 15 : correct.definition.length < 80 ? 30 : 45,
         // Random definition order (0-3, which position has the correct answer)
         defOrder: Math.floor(Math.random() * 4),
+        band: bandBySense.get(question.subjectId) ?? request.band ?? 3,
       });
     }
 
@@ -138,20 +212,88 @@ export async function getBankQuestions(request: BankQuestionRequest): Promise<Se
   }
 }
 
+/** A question whose wrong answers and layout were fixed in advance (the daily challenge). */
+export interface FixedQuestion {
+  senseId: number;
+  wrongSenseIds: number[];
+  defOrder: number;
+  band: number;
+}
+
+/**
+ * Serve questions exactly as specified: these wrong answers, in this layout.
+ * Used for the daily challenge, where every player must get the same question.
+ *
+ * An option the bank no longer holds (it was rebuilt since the questions were
+ * chosen) is read from the dictionary instead, so a stored question can
+ * always be served.
+ */
+export async function serveFixedQuestions(specs: FixedQuestion[]): Promise<ServedQuestion[]> {
+  const senseIds = Array.from(new Set(specs.flatMap(spec => [spec.senseId, ...spec.wrongSenseIds])));
+  const options = await fetchOptions(senseIds);
+
+  const missing = senseIds.filter(senseId => !options.has(senseId));
+  if (missing.length > 0) {
+    const senses = await prisma.senses.findMany({
+      where: { senseid: { in: missing } },
+      include: { words: true, synsets: true, casedwords: true },
+    });
+    for (const sense of senses) {
+      const word = sense.casedwordid && sense.casedwordid > 0 && sense.casedwords?.cased
+        ? sense.casedwords.cased
+        : sense.words.lemma;
+      options.set(sense.senseid, {
+        senseid: sense.senseid,
+        synsetid: sense.synsetid,
+        word,
+        definition: sense.synsets.definition,
+        pos: sense.synsets.pos,
+        difficulty_band: null,
+        overall_difficulty_score: null,
+        word_in_definition: null,
+        simpleCategory: null,
+      });
+    }
+  }
+
+  return specs.map(spec => {
+    const correct = options.get(spec.senseId);
+    const wrong = spec.wrongSenseIds.map(senseId => options.get(senseId));
+    if (!correct || wrong.some(option => !option)) {
+      throw new Error('A stored question refers to a word that is no longer in the dictionary');
+    }
+
+    return {
+      questionType: QUESTION_TYPE_DEFINITION,
+      correctWord: { ...withoutDefinition(correct), strategy: 'correct', goodDefinition: correct.definition },
+      wrongWords: wrong.map(option => ({
+        ...withoutDefinition(option!),
+        strategy: 'fixed',
+        badDefinition: option!.definition,
+      })),
+      timer: correct.definition.length < 40 ? 15 : correct.definition.length < 80 ? 30 : 45,
+      defOrder: spec.defOrder,
+      band: spec.band,
+    };
+  });
+}
+
 /** A banked option, plus the rule that chose it as a wrong answer (when known). */
 export type BankOptionDetail = BankOption & { strategy?: string };
 
 /**
  * Everything the bank knows about some answer options, for revealing them
- * after the fact. `questionSenseId` is the word they were offered for, which
- * is where the "why was this a wrong answer" label comes from.
+ * after the fact. `questionSenseId` is the word they were offered for and
+ * `questionType` the kind of question, which is where the "why was this a
+ * wrong answer" label comes from.
  *
  * Best effort: senses the bank does not hold are simply left out, and so is
  * everything if the bank cannot be read.
  */
 export async function getBankOptionDetails(
   questionSenseId: number,
-  senseIds: number[]
+  senseIds: number[],
+  questionType: string = QUESTION_TYPE_DEFINITION
 ): Promise<Map<number, BankOptionDetail>> {
   if (process.env.QUESTION_BANK === 'off' || Date.now() < unavailableUntil) {
     return new Map();
@@ -161,10 +303,11 @@ export async function getBankOptionDetails(
     const [options, questions] = await Promise.all([
       fetchOptions(senseIds),
       prisma.$queryRawUnsafe<QuestionRow[]>(
-        `SELECT senseid, distractor_sense_ids, distractor_strategies
+        `SELECT senseid, difficulty_band, distractor_sense_ids, distractor_strategies
            FROM wordigo_questions
-          WHERE senseid = $1`,
-        questionSenseId
+          WHERE senseid = $1 AND question_type = $2`,
+        questionSenseId,
+        questionType
       ),
     ]);
 
@@ -194,15 +337,39 @@ function withoutDefinition(option: BankOption): Omit<BankOption, 'definition'> {
   return rest;
 }
 
+/**
+ * The banked options for some senses, by sense id. Senses the bank does not
+ * hold are left out, and so is everything if the bank cannot be read.
+ */
+export async function getBankOptions(senseIds: number[]): Promise<Map<number, BankOption>> {
+  if (senseIds.length === 0 || process.env.QUESTION_BANK === 'off' || Date.now() < unavailableUntil) {
+    return new Map();
+  }
+
+  try {
+    return await fetchOptions(senseIds);
+  } catch (error) {
+    console.warn(
+      '[QuestionBank] Could not read options:',
+      error instanceof Error ? error.message.split('\n').pop() : error
+    );
+    return new Map();
+  }
+}
+
 async function fetchOptions(senseIds: number[]): Promise<Map<number, BankOption>> {
   const rows = await prisma.$queryRawUnsafe<OptionRow[]>(
     `SELECT senseid, payload FROM wordigo_question_options WHERE senseid = ANY($1::int[])`,
     Array.from(new Set(senseIds))
   );
-  return new Map(rows.map(row => [row.senseid, row.payload]));
+  // Syllables are worked out afresh from the word each time, so a fix to the
+  // syllable rules shows without the bank being rebuilt
+  return new Map(rows.map(row => [
+    row.senseid,
+    { ...row.payload, pronunciation: rebuildPronunciationData(row.payload.word, row.payload.pronunciation) },
+  ]));
 }
 
-/** Which collection each of `points` random picks should come from. */
 /**
  * The WHERE conditions for a request, appending their values to `params`.
  *
@@ -216,9 +383,15 @@ function buildFilters(request: BankQuestionRequest, params: unknown[], excludeSe
     return `$${params.length}`;
   };
 
-  let sql = `question_type = ${add(request.questionType || 'definition')}`
-    + ` AND difficulty_band = ${add(request.band)}`
-    + ` AND is_active`;
+  let sql = `question_type = ${add(request.questionType || QUESTION_TYPE_DEFINITION)} AND is_active`;
+
+  if (request.band !== undefined) {
+    sql += ` AND difficulty_band = ${add(request.band)}`;
+  }
+
+  if (request.onlySenseIds) {
+    sql += ` AND senseid = ANY(${add(request.onlySenseIds)}::int[])`;
+  }
 
   if (excludeSenseIds.length > 0) {
     sql += ` AND senseid <> ALL(${add(excludeSenseIds)}::int[])`;
@@ -235,7 +408,7 @@ function buildFilters(request: BankQuestionRequest, params: unknown[], excludeSe
   return sql;
 }
 
-const QUESTION_COLUMNS = 'senseid, distractor_sense_ids, distractor_strategies';
+const QUESTION_COLUMNS = 'senseid, difficulty_band, distractor_sense_ids, distractor_strategies, answer_sense_ids';
 
 /**
  * One question per random point: for each point, the first matching row at or

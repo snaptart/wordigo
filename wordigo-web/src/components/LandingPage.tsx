@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { getCurrentGame } from '../services/api';
 import './LandingPage.css';
 import efTab from '../assets/EF-Tab.png';
 
@@ -72,6 +73,13 @@ const LandingPage: React.FC<LandingPageProps> = ({ onStart }) => {
   const [showFeedback, setShowFeedback] = useState(false);
   const [isFadingOut, setIsFadingOut] = useState(false);
 
+  // Wake the server and the database while the visitor reads this page: the
+  // first request after a quiet spell is the slow one, and this way it is not
+  // the one that starts their game. The answer itself is not needed.
+  useEffect(() => {
+    void getCurrentGame('endless').catch(() => undefined);
+  }, []);
+
   const handleDefinitionClick = (index: number) => {
     if (showFeedback) return; // Already answered
 
@@ -137,7 +145,22 @@ const LandingPage: React.FC<LandingPageProps> = ({ onStart }) => {
                 disabled={showFeedback}
               >
                 <div className="definition-content">
-                  <span className="definition-text">: {definition}</span>
+                  <span className="definition-text">
+                    {/* Right and wrong are marked with a symbol, not colour alone */}
+                    {showCorrect && (
+                      <span className="answer-mark">
+                        <span aria-hidden="true">✓</span>
+                        <span className="visually-hidden">Correct: </span>
+                      </span>
+                    )}
+                    {showIncorrect && (
+                      <span className="answer-mark">
+                        <span aria-hidden="true">✗</span>
+                        <span className="visually-hidden">Incorrect: </span>
+                      </span>
+                    )}
+                    : {definition}
+                  </span>
                 </div>
               </button>
             );

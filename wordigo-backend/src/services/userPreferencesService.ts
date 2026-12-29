@@ -9,7 +9,6 @@ import {
   UserPreferences,
   UpdatePreferencesRequest,
   AdaptiveDifficultyData,
-  PerformanceRecord,
   DifficultyLevel
 } from '../types';
 
@@ -136,75 +135,25 @@ export async function getAdaptiveDifficultyBand(userId: number): Promise<number>
 }
 
 /**
- * Update adaptive difficulty based on game performance
- * Called after each game to adjust difficulty
+ * Remember the band a player's adaptive difficulty has reached, so their next
+ * game starts there. When and how the band moves is decided in game/adaptive.ts;
+ * the window of answers behind a move lives on the game, not here.
  */
-export async function updateAdaptiveDifficulty(
-  userId: number,
-  correct: boolean,
-  timeSpent: number,
-  currentBand: number
-): Promise<number> {
-  const preferences = await getUserPreferences(userId);
-
-  let adaptiveData = preferences.adaptiveDifficultyData as AdaptiveDifficultyData | null;
-
-  if (!adaptiveData) {
-    adaptiveData = {
-      currentBand: currentBand || 1,
-      performanceHistory: [],
-      adjustmentTimestamp: new Date()
-    };
-  }
-
-  // Add performance record
-  const newRecord: PerformanceRecord = {
-    difficultyBand: currentBand,
-    correctCount: correct ? 1 : 0,
-    totalCount: 1,
-    averageTime: timeSpent,
-    timestamp: new Date()
+export async function saveAdaptiveBand(userId: number, band: number): Promise<void> {
+  const adaptiveData: AdaptiveDifficultyData = {
+    currentBand: Math.min(5, Math.max(1, Math.round(band))),
+    // Kept (empty) because older code expects the field to be there
+    performanceHistory: [],
+    adjustmentTimestamp: new Date()
   };
 
-  adaptiveData.performanceHistory.push(newRecord);
-
-  // Keep only last 20 records
-  if (adaptiveData.performanceHistory.length > 20) {
-    adaptiveData.performanceHistory = adaptiveData.performanceHistory.slice(-20);
-  }
-
-  // Calculate new difficulty band based on recent performance
-  const recentGames = adaptiveData.performanceHistory.slice(-10); // Last 10 games
-  const totalCorrect = recentGames.reduce((sum, record) => sum + record.correctCount, 0);
-  const successRate = totalCorrect / recentGames.length;
-
-  let newBand = adaptiveData.currentBand;
-
-  // Adjust difficulty based on performance
-  if (recentGames.length >= 5) {
-    if (successRate >= 0.8 && newBand < 5) {
-      // Doing well - increase difficulty
-      newBand++;
-    } else if (successRate <= 0.4 && newBand > 1) {
-      // Struggling - decrease difficulty
-      newBand--;
-    }
-    // 0.4-0.8 success rate keeps current difficulty
-  }
-
-  adaptiveData.currentBand = newBand;
-  adaptiveData.adjustmentTimestamp = new Date();
-
-  // Update in database
-  await prisma.user_preferences.update({
+  await prisma.user_preferences.updateMany({
     where: { user_id: userId },
     data: {
       adaptive_difficulty_data: adaptiveData as any,
       updated_at: new Date()
     }
   });
-
-  return newBand;
 }
 
 /**
@@ -308,6 +257,6 @@ export default {
   updateUserPreferences,
   getUserDifficultyBand,
   getAdaptiveDifficultyBand,
-  updateAdaptiveDifficulty,
+  saveAdaptiveBand,
   getAvailableCategories
 };

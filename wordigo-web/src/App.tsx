@@ -1,332 +1,226 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import './App.css';
 import type { CompleteGameResponse } from './types/index';
 import { useAuth } from './hooks/useAuth';
-import type { GameMode } from './hooks/useGameEngine';
+import { GAME_MODES, type GameMode } from './hooks/useGame';
+import { hasSeenLanding, markLandingSeen } from './services/firstUse';
+import { prepareGame, type GameOptions } from './services/gameStart';
+import { loadSprintChoice } from './services/sprintChoice';
+import { markPlaced } from './services/placement';
+import { noteGameEnd } from './services/gameEnd';
+import { track } from './services/analytics';
 
-// Components
+import AuthProvider from './components/AuthProvider';
+import AppLayout from './components/AppLayout';
 import LandingPage from './components/LandingPage';
-import Login from './components/Login';
-import SignUp from './components/SignUp';
-import Profile from './components/Profile';
-import Menu from './components/Menu';
-import Settings from './components/Settings';
-import GameHistory from './components/GameHistory';
-import WordLookup from './components/WordLookup';
-import DifficultySelection from './components/DifficultySelection';
-import GameResults from './components/GameResults';
-import GameOver from './components/GameOver';
 import StartScreen from './components/StartScreen';
 import GameScreen from './components/GameScreen';
+import GameResults from './components/GameResults';
+import SprintSetup from './components/SprintSetup';
+import Daily from './components/Daily';
+import Lexicon from './components/Lexicon';
+import Placement from './components/Placement';
+import Progress from './components/Progress';
+import Leaderboards from './components/Leaderboards';
+import Plan from './components/Plan';
+import { Classes, ClassView } from './components/Classes';
+import GameHistory from './components/GameHistory';
+import Profile from './components/Profile';
+import Settings from './components/Settings';
+import WordLookup from './components/WordLookup';
+import Help from './components/Help';
+import About from './components/About';
+import Login from './components/Login';
+import SignUp from './components/SignUp';
+import ForgotPassword from './components/ForgotPassword';
+import ResetPassword from './components/ResetPassword';
 
-type GameState = 'start' | 'difficulty-selection' | 'playing' | 'game-over' | 'results' | 'history' | 'profile' | 'settings' | 'word-lookup';
+/**
+ * The start screen. A device's first visit sees the landing page instead,
+ * once; after that the app opens straight here.
+ */
+function StartPage() {
+  const [showLanding, setShowLanding] = useState(() => !hasSeenLanding());
 
-function App() {
-  // Use auth hook
-  const auth = useAuth();
-
-  // Navigation state
-  const [gameState, setGameState] = useState<GameState>('start');
-  const [gameMode, setGameMode] = useState<GameMode>(null);
-  const [showMenu, setShowMenu] = useState(false);
-  const [showLanding, setShowLanding] = useState(true);
-
-  // Game results
-  const [gameResults, setGameResults] = useState<CompleteGameResponse | null>(null);
-  const [timerEnabled, setTimerEnabled] = useState(true);
-
-  // Track navigation history
-  useEffect(() => {
-    // Push initial state
-    if (!window.history.state) {
-      window.history.replaceState({ gameState: 'start', showLanding }, '', window.location.href);
-    }
-
-    // Handle browser back/forward buttons
-    const handlePopState = (event: PopStateEvent) => {
-      if (event.state) {
-        setGameState(event.state.gameState || 'start');
-        setShowLanding(event.state.showLanding || false);
-        setShowMenu(false); // Close menu on navigation
-      }
-    };
-
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
-
-  // Update browser history when game state changes
-  const updateGameState = (newState: GameState) => {
-    setGameState(newState);
-    window.history.pushState({ gameState: newState, showLanding: false }, '', window.location.href);
-  };
-
-  // Handle mode selection from start screen
-  const handleSelectMode = async (mode: GameMode) => {
-    setGameMode(mode);
-
-    if (mode === 'endless') {
-      // Start game immediately for endless mode
-      updateGameState('playing');
-    } else {
-      // For other modes, go to difficulty selection
-      updateGameState('difficulty-selection');
-    }
-  };
-
-  // Handle difficulty selection (for non-endless modes)
-  const handleSelectDifficulty = async (_selectedDifficulty: string, useTimer: boolean) => {
-    setTimerEnabled(useTimer);
-    updateGameState('playing');
-    // Note: difficulty is passed to GameScreen via gameMode
-  };
-
-  // Handle menu click
-  const handleMenuClick = () => {
-    setShowMenu((prev) => !prev);
-  };
-
-  // Handle game completion
-  const handleGameComplete = (results: CompleteGameResponse) => {
-    setGameResults(results);
-    updateGameState('results');
-  };
-
-  // Reset game to start screen
-  const resetGame = () => {
-    updateGameState('start');
-    setGameMode(null);
-    setGameResults(null);
-  };
-
-  // Handle logout
-  const handleLogout = () => {
-    auth.handleLogout();
-    resetGame();
-  };
-
-  // Render different states
-
-  // Show landing page first if user hasn't seen it yet
   if (showLanding) {
-    return <LandingPage onStart={() => {
-      setShowLanding(false);
-      window.history.pushState({ gameState: 'start', showLanding: false }, '', window.location.href);
-      // Continue as a guest after the landing page - unless the player is
-      // already logged in, in which case they stay logged in
-      if (!auth.isAuthenticated) {
-        auth.handleContinueAsGuest();
-      }
-    }} />;
-  }
-
-  // Show auth screens if not authenticated or guest
-  if (auth.authState === 'login') {
     return (
-      <Login
-        onLoginSuccess={auth.handleLoginSuccess}
-        onSwitchToSignUp={auth.switchToSignup}
-        onSkip={auth.handleContinueAsGuest}
+      <LandingPage
+        onStart={() => {
+          markLandingSeen();
+          setShowLanding(false);
+        }}
       />
     );
   }
 
-  if (auth.authState === 'signup') {
-    return (
-      <SignUp
-        onSignUpSuccess={auth.handleSignUpSuccess}
-        onSwitchToLogin={auth.switchToLogin}
-      />
-    );
-  }
-
-  // User is authenticated or guest - show game
-  if (gameState === 'start') {
-    return (
-      <div className="app">
-        <StartScreen
-          onSelectMode={handleSelectMode}
-          onMenuClick={handleMenuClick}
-        />
-
-        {/* Global Menu Overlay */}
-        <Menu
-          isOpen={showMenu}
-          onClose={() => setShowMenu(false)}
-          user={auth.user}
-          isGuest={auth.isGuest}
-          onProfile={() => updateGameState('profile')}
-          onSettings={() => updateGameState('settings')}
-          onHistory={() => updateGameState('history')}
-          onWordLookup={() => updateGameState('word-lookup')}
-          onLogout={handleLogout}
-          onLogin={auth.switchToLogin}
-        />
-      </div>
-    );
-  }
-
-  if (gameState === 'difficulty-selection') {
-    return (
-      <div className="app">
-        <DifficultySelection onSelectDifficulty={handleSelectDifficulty} />
-      </div>
-    );
-  }
-
-  if (gameState === 'playing') {
-    return (
-      <GameScreen
-        mode={gameMode}
-        userId={auth.user?.id}
-        user={auth.user}
-        isGuest={auth.isGuest}
-        useTimer={timerEnabled}
-        onGameComplete={handleGameComplete}
-        onExit={resetGame}
-        onProfile={() => updateGameState('profile')}
-        onSettings={() => updateGameState('settings')}
-        onHistory={() => updateGameState('history')}
-        onWordLookup={() => updateGameState('word-lookup')}
-        onLogout={handleLogout}
-        onLogin={auth.switchToLogin}
-      />
-    );
-  }
-
-  if (gameState === 'game-over') {
-    return (
-      <div className="app">
-        <GameOver onRestart={resetGame} />
-      </div>
-    );
-  }
-
-  if (gameState === 'results' && gameResults) {
-    return (
-      <div className="app">
-        <GameResults
-          results={gameResults}
-          onPlayAgain={resetGame}
-          timerEnabled={timerEnabled}
-        />
-      </div>
-    );
-  }
-
-  if (gameState === 'history') {
-    return (
-      <div className="app">
-        <GameHistory
-          onBack={() => window.history.back()}
-          onMenuClick={handleMenuClick}
-          userId={auth.user?.id}
-        />
-
-        {/* Global Menu Overlay */}
-        <Menu
-          isOpen={showMenu}
-          onClose={() => setShowMenu(false)}
-          user={auth.user}
-          isGuest={auth.isGuest}
-          onProfile={() => updateGameState('profile')}
-          onSettings={() => updateGameState('settings')}
-          onHistory={() => updateGameState('history')}
-          onWordLookup={() => updateGameState('word-lookup')}
-          onLogout={handleLogout}
-          onLogin={auth.switchToLogin}
-        />
-      </div>
-    );
-  }
-
-  if (gameState === 'word-lookup') {
-    return (
-      <div className="app">
-        <WordLookup
-          onBack={() => window.history.back()}
-          onMenuClick={handleMenuClick}
-        />
-
-        {/* Global Menu Overlay */}
-        <Menu
-          isOpen={showMenu}
-          onClose={() => setShowMenu(false)}
-          user={auth.user}
-          isGuest={auth.isGuest}
-          onProfile={() => updateGameState('profile')}
-          onSettings={() => updateGameState('settings')}
-          onHistory={() => updateGameState('history')}
-          onWordLookup={() => updateGameState('word-lookup')}
-          onLogout={handleLogout}
-          onLogin={auth.switchToLogin}
-        />
-      </div>
-    );
-  }
-
-  if (gameState === 'profile') {
-    return (
-      <div className="app">
-        <Profile
-          user={auth.user}
-          onBack={() => window.history.back()}
-          onMenuClick={handleMenuClick}
-          onLogout={handleLogout}
-          onUpdateProfile={auth.handleUpdateProfile}
-        />
-
-        {/* Global Menu Overlay */}
-        <Menu
-          isOpen={showMenu}
-          onClose={() => setShowMenu(false)}
-          user={auth.user}
-          isGuest={auth.isGuest}
-          onProfile={() => updateGameState('profile')}
-          onSettings={() => updateGameState('settings')}
-          onHistory={() => updateGameState('history')}
-          onWordLookup={() => updateGameState('word-lookup')}
-          onLogout={handleLogout}
-          onLogin={auth.switchToLogin}
-        />
-      </div>
-    );
-  }
-
-  if (gameState === 'settings') {
-    return (
-      <div className="app">
-        <Settings
-          user={auth.user}
-          onBack={() => window.history.back()}
-          onMenuClick={handleMenuClick}
-        />
-
-        {/* Global Menu Overlay */}
-        <Menu
-          isOpen={showMenu}
-          onClose={() => setShowMenu(false)}
-          user={auth.user}
-          isGuest={auth.isGuest}
-          onProfile={() => updateGameState('profile')}
-          onSettings={() => updateGameState('settings')}
-          onHistory={() => updateGameState('history')}
-          onWordLookup={() => updateGameState('word-lookup')}
-          onLogout={handleLogout}
-          onLogin={auth.switchToLogin}
-        />
-      </div>
-    );
-  }
-
-  // Fallback to start screen
   return (
     <div className="app">
-      <StartScreen
-        onSelectMode={handleSelectMode}
-        onMenuClick={handleMenuClick}
+      <StartScreen />
+    </div>
+  );
+}
+
+/** What the results page is handed when a run ends. Kept in the browser's history entry, so a refresh keeps it. */
+interface ResultsState {
+  results: CompleteGameResponse;
+  mode: GameMode;
+  /** What the game was started with, so "play again" starts another like it */
+  options?: GameOptions;
+  /** A guest has just had a good run: ask whether they want to keep it */
+  offerSignUp?: boolean;
+}
+
+/** What a game page is handed when the player has made choices for it (a sprint's length and difficulty). */
+interface PlayState {
+  options?: GameOptions;
+}
+
+/** /play/:mode - a run. Leaving this page does not end the run; it can be carried on. */
+function PlayPage() {
+  const navigate = useNavigate();
+  const { mode } = useParams();
+  const userId = useAuth().user?.id;
+  const chosen = (useLocation().state as PlayState | null)?.options;
+
+  if (!GAME_MODES.includes(mode as GameMode)) {
+    return <Navigate to="/" replace />;
+  }
+
+  const gameMode = mode as GameMode;
+
+  // A sprint opened without choices (a link, "play again" after the page was
+  // reopened) uses what the player last picked on the sprint page
+  let options = chosen;
+  if (!options && gameMode === 'sprint') {
+    const last = loadSprintChoice();
+    options = { durationSeconds: last.durationSeconds, difficulty: last.difficulty ?? undefined };
+  }
+
+  return (
+    <GameScreen
+      // A different mode is a different game, not the same screen updated
+      key={gameMode}
+      mode={gameMode}
+      options={options}
+      // The results replace the game in the browser's history, so "back" from
+      // them goes to the start screen rather than into a new game
+      onFinished={(results) => {
+        // Noted once, here, as the game ends: a guest's progress, the usage counts, placement
+        const offerSignUp = noteGameEnd(gameMode, results, userId);
+        const state: ResultsState = { results, mode: gameMode, options, offerSignUp };
+        navigate('/results', { replace: true, state });
+      }}
+      // The daily challenge has a page of its own to go back to. Placement left
+      // unfinished counts as skipped, and the run it was a prelude to begins.
+      onLeave={() => {
+        if (gameMode === 'placement') {
+          markPlaced(userId);
+          track('placement', 'skipped');
+        }
+        const back: Partial<Record<GameMode, string>> = { daily: '/daily', placement: '/play/endless', review: '/lexicon' };
+        navigate(back[gameMode] ?? '/', { replace: true });
+      }}
+    />
+  );
+}
+
+/** /results - the results of the run that just ended. */
+function ResultsPage() {
+  const navigate = useNavigate();
+  const userId = useAuth().user?.id;
+  const state = useLocation().state as ResultsState | null;
+  const mode: GameMode = state?.mode ?? 'endless';
+  const results = state?.results;
+
+  // Opened directly, with no run behind it
+  if (!state || !results) {
+    return <Navigate to="/" replace />;
+  }
+
+  return (
+    <div className="app">
+      <GameResults
+        results={results}
+        mode={mode}
+        offerSignUp={state.offerSignUp}
+        // The daily challenge is one go a day, and placement is done once: no "play again"
+        onPlayAgain={mode === 'daily' || mode === 'placement'
+          ? undefined
+          : () => navigate(`/play/${mode}`, { replace: true, state: { options: state.options } satisfies PlayState })}
+        onPlayAgainIntent={() => prepareGame(mode, userId)}
+        onContinue={mode === 'placement' ? () => navigate('/play/endless', { replace: true }) : undefined}
+        onLeaderboard={mode === 'daily' ? () => navigate('/daily', { replace: true }) : undefined}
+        onDone={() => navigate(mode === 'review' ? '/lexicon' : '/', { replace: true })}
       />
     </div>
+  );
+}
+
+/** Pages that belong to an account send guests to the log-in page. */
+function AccountOnly({ children }: { children: React.ReactNode }) {
+  const { isGuest } = useAuth();
+  const location = useLocation();
+
+  if (isGuest) {
+    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  }
+
+  return <>{children}</>;
+}
+
+/** Counts a visit: once per time the app is opened, as a guest or with an account. Nothing else is noted. */
+function VisitCounter() {
+  const { isGuest } = useAuth();
+  const counted = useRef(false);
+
+  useEffect(() => {
+    if (counted.current) return;
+    counted.current = true;
+    track('app_open', isGuest ? 'guest' : 'account');
+  }, [isGuest]);
+
+  return null;
+}
+
+function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <VisitCounter />
+        <Routes>
+          {/* Pages that share the menu */}
+          <Route element={<AppLayout />}>
+            <Route index element={<StartPage />} />
+            <Route path="history" element={<AccountOnly><GameHistory /></AccountOnly>} />
+            <Route path="profile" element={<AccountOnly><Profile /></AccountOnly>} />
+            <Route path="settings" element={<Settings />} />
+            <Route path="sprint" element={<SprintSetup />} />
+            <Route path="daily" element={<Daily />} />
+            <Route path="lexicon" element={<Lexicon />} />
+            <Route path="placement" element={<Placement />} />
+            <Route path="progress" element={<Progress />} />
+            <Route path="leaderboards" element={<Leaderboards />} />
+            <Route path="plan" element={<AccountOnly><Plan /></AccountOnly>} />
+            <Route path="classes" element={<AccountOnly><Classes /></AccountOnly>} />
+            <Route path="classes/:id" element={<AccountOnly><ClassView /></AccountOnly>} />
+            <Route path="lookup" element={<WordLookup />} />
+            <Route path="help" element={<Help />} />
+            <Route path="about" element={<About />} />
+          </Route>
+
+          <Route path="play/:mode" element={<PlayPage />} />
+          <Route path="results" element={<ResultsPage />} />
+
+          <Route path="login" element={<Login />} />
+          <Route path="signup" element={<SignUp />} />
+          <Route path="forgot-password" element={<ForgotPassword />} />
+          <Route path="reset-password" element={<ResetPassword />} />
+
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </AuthProvider>
+    </BrowserRouter>
   );
 }
 

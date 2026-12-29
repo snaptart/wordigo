@@ -22,7 +22,12 @@ app.use(cors({
     : true, // Allow all origins in development
   credentials: true,
 }));
-app.use(express.json());
+// The raw bytes are kept too: a payment webhook's signature is over the body exactly as it was sent
+app.use(express.json({
+  verify: (req, _res, buffer) => {
+    (req as unknown as { rawBody?: Buffer }).rawBody = buffer;
+  },
+}));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
@@ -69,16 +74,8 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
 
 // Start server - listen on all network interfaces
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`\n🚀 Wordigo Backend Server`);
-  console.log(`📡 Listening on http://0.0.0.0:${PORT}`);
-  console.log(`🌐 Network access: http://192.168.50.17:${PORT}`);
-  console.log(`🌍 Environment: ${process.env.NODE_ENV || 'development'}`);
-  console.log(`\n📚 Available endpoints:`);
-  console.log(`   GET  /health - Health check`);
-  console.log(`   GET  /api/word - Get random word`);
-  console.log(`   POST /api/game/answer - Submit answer`);
-  console.log(`   GET  /api/history - Get game history`);
-  console.log(`   GET  /api/stats/summary - Get statistics\n`);
+  console.log(`\nde·find·able API listening on http://localhost:${PORT} (${process.env.NODE_ENV || 'development'})`);
+  console.log('Endpoints are listed in src/routes/index.ts; GET /health checks the server is up.\n');
 });
 
 export default app;
