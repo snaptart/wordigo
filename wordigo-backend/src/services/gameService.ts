@@ -42,6 +42,13 @@ import {
   secondsLeft,
 } from '../game/clock';
 import { utcDateKey, dateFromKey } from '../game/daily';
+import { planQuestionMix, interleave } from '../game/mix';
+import {
+  QUESTION_TYPE_DEFINITION,
+  QUESTION_TYPE_WORD,
+  QUESTION_TYPE_ANTONYM,
+  QUESTION_TYPE_NOT_MEANING,
+} from '../questionBank/questionTypes';
 
 const MAX_BATCH_SIZE = 20;
 const WORD_BUILD_CONCURRENCY = 10;
@@ -185,6 +192,7 @@ export async function getDetailedGameHistory(
   for (const row of rows) {
     senseIds.add(row.senseid);
     if (row.senseidSelected !== null) senseIds.add(row.senseidSelected);
+    if (row.promptSenseId !== null) senseIds.add(row.promptSenseId);
     for (const wrongId of wrongIdsOf(row)) senseIds.add(wrongId);
   }
 
@@ -233,6 +241,10 @@ export async function getDetailedGameHistory(
 
         return {
           historyId: row.wordigoHistoryID,
+          // The kind of question, and the word it was about when that is not
+          // the right answer itself (pick its opposite, pick what is not a meaning)
+          questionType: row.questionType,
+          subject: row.promptSenseId !== null ? describe(row.promptSenseId) : undefined,
           defOrder: row.defOrder,
           // The band the word was scored at, when the game recorded one
           correctWord: { ...correctWord, difficultyBand: row.band ?? correctWord.difficultyBand },
@@ -350,17 +362,28 @@ export async function getGameStats(userId: number) {
 type PlayableWord = GameWord | ServedQuestion;
 
 /**
- * A question as the browser receives it. Nothing in it says which definition
- * is the right one: no sense ids, no words for the other definitions, no
- * "this one was chosen as a wrong answer because..." labels.
+ * A question as the browser receives it. Nothing in it says which option is
+ * the right one: no sense ids, no words for the other definitions, no "this
+ * one was chosen as a wrong answer because..." labels.
  */
 export interface ClientWord {
   historyId: number;
+  /**
+   * The kind of question (see questionBank/questionTypes.ts):
+   *   definition   `word` and four definitions: pick the word's
+   *   word         `prompt` (a definition) and four words: pick the word it defines
+   *   not_meaning  `word` and four definitions: pick the one that is not a meaning of it
+   *   antonym      `word` and four words: pick its opposite
+   */
+  type: string;
+  /** The word the question is about. Empty for 'word', where the word is the answer. */
   word: string;
+  /** For 'word': the definition to find the word for */
+  prompt?: string;
   pos?: string;
   posName?: string;
   pronunciation?: PronunciationData;
-  /** The four definitions, in the order to show them */
+  /** The four options, in the order to show them: definitions, or words for 'word' and 'antonym' */
   definitions: string[];
   /** Suggested seconds to answer */
   timer: number;
@@ -373,28 +396,88 @@ function bandOf(word: PlayableWord): number {
   return clampBand('band' in word ? word.band : word.correctWord.difficulty_band);
 }
 
-function toClientWord(word: PlayableWord, historyId: number): ClientWord {
-  const definitionBySense = new Map<number, string>([
-    [word.correctWord.senseid, word.correctWord.goodDefinition],
-    ...word.wrongWords.map((wrong): [number, string] => [wrong.senseid, wrong.badDefinition]),
-  ]);
+/** The kind of question. Questions built live from the dictionary are always the classic kind. */
+function typeOf(word: PlayableWord): string {
+  return 'questionType' in word ? word.questionType : QUESTION_TYPE_DEFINITION;
+}
 
-  const order = displayOrder(
-    word.correctWord.senseid,
-    word.wrongWords.map(wrong => wrong.senseid),
-    word.defOrder
-  );
+/** The sense of the word a question is about, which is not always the right pick's. */
+function subjectSenseId(word: PlayableWord): number {
+  return 'subject' in word && word.subject ? word.subject.senseid : word.correctWord.senseid;
+}
 
-  return {
-    historyId,
-    word: word.correctWord.word,
-    pos: word.correctWord.pos,
-    posName: word.correctWord.posName,
-    pronunciation: word.correctWord.pronunciation,
-    definitions: order.map(senseId => definitionBySense.get(senseId)!),
-    timer: word.timer,
-    band: bandOf(word),
+/** Do the options of this kind of question show words (rather than definitions)? */
+function optionsAreWords(questionType: string): boolean {
+  return questionType === QUESTION_TYPE_WORD || questionType === QUESTION_TYPE_ANTONYM;
+}
+
+/** What is known about one option: enough to show it as a word or as a definition. */
+interface OptionFacts {
+  word: string;
+  definition: string;
+  pos?: string;
+  posName?: string;
+  pronunciation?: PronunciationData;
+}
+
+/**
+ * Lay a question out for the browser, by its kind. `order` is the senses
+ * behind the four options in display order; `subjectId` the sense of the
+ * word the question is about.
+ */
+function layOutQuestion(question: {
+  historyId: number;
+  type: string;
+  band: number;
+  timer: number;
+  order: number[];
+  subjectId: number;
+  facts: (senseId: number) => OptionFacts | undefined;
+}): ClientWord {
+  const subject = question.facts(question.subjectId);
+  const asWords = optionsAreWords(question.type);
+  // A word's real meanings can be different parts of speech, so "not a meaning" shows none
+  const showPos = question.type !== QUESTION_TYPE_NOT_MEANING;
+  const base = {
+    historyId: question.historyId,
+    type: question.type,
+    pos: showPos ? subject?.pos : undefined,
+    posName: showPos ? subject?.posName : undefined,
+    definitions: question.order.map(senseId => {
+      const option = question.facts(senseId);
+      return (asWords ? option?.word : option?.definition) ?? '';
+    }),
+    timer: question.timer,
+    band: question.band,
   };
+
+  // "Which word does this define?": the word is the answer, so it is not sent
+  if (question.type === QUESTION_TYPE_WORD) {
+    return { ...base, word: '', prompt: subject?.definition ?? '' };
+  }
+
+  return { ...base, word: subject?.word ?? '', pronunciation: subject?.pronunciation };
+}
+
+function toClientWord(word: PlayableWord, historyId: number): ClientWord {
+  const facts = new Map<number, OptionFacts>();
+  const remember = (option: { senseid: number; word: string; pos?: string; posName?: string; pronunciation?: PronunciationData }, definition: string) => {
+    facts.set(option.senseid, { word: option.word, definition, pos: option.pos, posName: option.posName, pronunciation: option.pronunciation });
+  };
+
+  remember(word.correctWord, word.correctWord.goodDefinition);
+  for (const wrong of word.wrongWords) remember(wrong, wrong.badDefinition);
+  if ('subject' in word && word.subject) remember(word.subject, word.subject.definition);
+
+  return layOutQuestion({
+    historyId,
+    type: typeOf(word),
+    band: bandOf(word),
+    timer: word.timer,
+    order: displayOrder(word.correctWord.senseid, word.wrongWords.map(wrong => wrong.senseid), word.defOrder),
+    subjectId: subjectSenseId(word),
+    facts: senseId => facts.get(senseId),
+  });
 }
 
 /** What the server stored about a question's options when it was issued. */
@@ -417,12 +500,16 @@ function storedDisplayOrder(record: IssuedOptions): number[] {
 }
 
 /**
- * Get `count` questions at a difficulty band for a player, skipping any sense
- * in `excludeSenseIds`.
+ * Get `count` questions at a difficulty band for a player, skipping any word
+ * whose sense is in `excludeSenseIds`.
  *
  * Questions come from the question bank when it has them: one query, already
  * curated. Anything the bank cannot supply (it has not been generated yet, or
  * the player's filters leave too few) is built live from the dictionary.
+ *
+ * Most are the classic question; some are of the other types (game/mix.ts).
+ * If the bank has none of a type for this player, classic questions take
+ * their place.
  */
 async function generateWords(
   count: number,
@@ -439,12 +526,10 @@ async function generateWords(
     : player.deviceSelection ?? null;
   const selection = filters ? { ...filters, difficultyBand: band } : null;
 
-  const words: PlayableWord[] = [];
   const used = new Set<number>(excludeSenseIds);
 
-  const banked = await getBankQuestions({
+  const request = {
     band,
-    count,
     excludeSenseIds: Array.from(used),
     // The player's Word Categories. Names of people and places follow them
     // like any other word (they exist only in the bank, not in live generation).
@@ -452,12 +537,34 @@ async function generateWords(
     maxWordLength: selection && selection.wordLengthFilter !== 'all'
       ? WORD_LENGTH_THRESHOLDS[selection.wordLengthFilter].max
       : undefined,
-  });
+  };
 
-  for (const question of banked) {
-    used.add(question.correctWord.senseid);
-    words.push(question);
+  // Ask for a full batch of classic questions and for the other types at the
+  // same time; the classic ones not needed are simply not used
+  const plan = Array.from(planQuestionMix(count, band));
+  const [banked, ...typed] = await Promise.all([
+    getBankQuestions({ ...request, count }),
+    ...plan.map(([questionType, wanted]) => getBankQuestions({ ...request, count: wanted, questionType })),
+  ]);
+
+  // A word is asked once in a game, whatever the kind of question
+  const extras: PlayableWord[] = [];
+  for (const question of typed.flat()) {
+    const subject = subjectSenseId(question);
+    if (used.has(subject)) continue;
+    used.add(subject);
+    extras.push(question);
   }
+
+  const classic: PlayableWord[] = [];
+  for (const question of banked) {
+    if (classic.length >= count - extras.length) break;
+    if (used.has(question.correctWord.senseid)) continue;
+    used.add(question.correctWord.senseid);
+    classic.push(question);
+  }
+
+  const words: PlayableWord[] = interleave(classic, extras);
 
   // Build the rest live. Questions are built concurrently: each one needs
   // several database round trips, and building them one after another was
@@ -502,6 +609,10 @@ async function generateWords(
  * is the server's own record of the right answer and the options offered, and
  * it is what an answer is later checked against. What goes to the browser is
  * the question with the answer left out.
+ *
+ * The row's `senseid` is always the right pick, whatever the kind of
+ * question; when the question is about another word (pick its opposite, pick
+ * what is not a meaning of it), that word's sense is kept beside it.
  */
 async function issueWords(
   game: { id: number; userID: number | null; phpSessionID: string | null; timeLimit: number },
@@ -510,25 +621,34 @@ async function issueWords(
   if (words.length === 0) return [];
 
   const rows = await prisma.wordigo_history.createManyAndReturn({
-    data: words.map(word => ({
-      wordigoGameID: game.id,
-      senseid: word.correctWord.senseid,
-      senseidFalse: word.wrongWords[0].senseid, // Keep for backward compatibility
-      wrongSenseIds: word.wrongWords.map(w => w.senseid),
-      defOrder: word.defOrder,
-      band: bandOf(word),
-      userID: game.userID,
-      phpSessionID: game.phpSessionID,
-      wordigoTts: game.timeLimit,
-      hpFlag: 0,
-    })),
-    select: { wordigoHistoryID: true, senseid: true },
+    data: words.map(word => {
+      const subject = subjectSenseId(word);
+      return {
+        wordigoGameID: game.id,
+        senseid: word.correctWord.senseid,
+        senseidFalse: word.wrongWords[0].senseid, // Keep for backward compatibility
+        wrongSenseIds: word.wrongWords.map(w => w.senseid),
+        defOrder: word.defOrder,
+        band: bandOf(word),
+        questionType: typeOf(word),
+        promptSenseId: subject !== word.correctWord.senseid ? subject : null,
+        userID: game.userID,
+        phpSessionID: game.phpSessionID,
+        wordigoTts: game.timeLimit,
+        hpFlag: 0,
+      };
+    }),
+    select: { wordigoHistoryID: true, senseid: true, senseidFalse: true, defOrder: true },
   });
 
-  // Senses are unique within a batch, so they identify the row
-  const historyIdBySense = new Map(rows.map(row => [row.senseid, row.wordigoHistoryID]));
+  // The right pick alone need not be unique within a batch (one question's
+  // answer can be another's), but the right pick with its first wrong option is
+  const keyOf = (senseId: number, firstWrong: number, defOrder: number) => `${senseId}:${firstWrong}:${defOrder}`;
+  const historyIdByKey = new Map(rows.map(row => [keyOf(row.senseid, row.senseidFalse, row.defOrder), row.wordigoHistoryID]));
 
-  return words.map(word => toClientWord(word, historyIdBySense.get(word.correctWord.senseid)!));
+  return words.map(word =>
+    toClientWord(word, historyIdByKey.get(keyOf(word.correctWord.senseid, word.wrongWords[0].senseid, word.defOrder))!)
+  );
 }
 
 /**
@@ -983,16 +1103,25 @@ export async function getCurrentGame(caller: GameCaller, mode: string): Promise<
 
 /**
  * Turn stored history rows back into the questions the client was sent: the
- * same definitions in the same order, with the hints already used on them.
+ * same options in the same order, with the hints already used on them.
  */
 async function rebuildClientWords(
-  rows: Array<IssuedOptions & { wordigoHistoryID: number; band: number | null; hints_used: number; divulged: boolean; wordigoTts: number | null }>
+  rows: Array<IssuedOptions & {
+    wordigoHistoryID: number;
+    band: number | null;
+    hints_used: number;
+    divulged: boolean;
+    wordigoTts: number | null;
+    questionType: string;
+    promptSenseId: number | null;
+  }>
 ): Promise<ResumedWord[]> {
   if (rows.length === 0) return [];
 
   const senseIds = new Set<number>();
   for (const row of rows) {
     for (const senseId of storedDisplayOrder(row)) senseIds.add(senseId);
+    if (row.promptSenseId !== null) senseIds.add(row.promptSenseId);
   }
 
   // Bank questions have everything stored; anything built live is read from the dictionary
@@ -1004,30 +1133,47 @@ async function rebuildClientWords(
   });
   const dictionary = new Map(fromDictionary.map(sense => [sense.senseid, sense]));
 
-  const definitionOf = (senseId: number): string =>
-    banked.get(senseId)?.definition ?? dictionary.get(senseId)?.synsets.definition ?? '';
+  const factsOf = (senseId: number): OptionFacts | undefined => {
+    const option = banked.get(senseId);
+    if (option) {
+      return { word: option.word, definition: option.definition, pos: option.pos, posName: option.posName ?? posName(option.pos), pronunciation: option.pronunciation };
+    }
+
+    const sense = dictionary.get(senseId);
+    if (!sense) return undefined;
+    return {
+      word: displayWordOfSense(sense),
+      definition: sense.synsets.definition,
+      pos: sense.synsets.pos,
+      posName: posName(sense.synsets.pos),
+    };
+  };
 
   const words: ResumedWord[] = [];
   for (const row of rows) {
     const order = storedDisplayOrder(row);
-    const bankedWord = banked.get(row.senseid);
-    const dictionaryWord = dictionary.get(row.senseid);
-    if (!bankedWord && !dictionaryWord) continue; // the sense no longer exists: skip the question
+    const subjectId = row.promptSenseId ?? row.senseid;
+    const subject = factsOf(subjectId);
+    if (!subject) continue; // the sense no longer exists: skip the question
 
-    const word = bankedWord?.word ?? displayWordOfSense(dictionaryWord!);
-    const pos = bankedWord?.pos ?? dictionaryWord!.synsets.pos;
-    const definition = definitionOf(row.senseid);
+    // A word that is not in the bank has no stored pronunciation: look it up
+    const facts = new Map<number, OptionFacts | undefined>(order.map(senseId => [senseId, factsOf(senseId)]));
+    facts.set(subjectId, banked.has(subjectId)
+      ? subject
+      : { ...subject, pronunciation: await fetchPronunciationData(subject.word) });
+
     const removed = winnowOrder(row.wordigoHistoryID, storedWrongSenseIds(row)).slice(0, row.hints_used);
 
     words.push({
-      historyId: row.wordigoHistoryID,
-      word,
-      pos,
-      posName: posName(pos),
-      pronunciation: bankedWord ? bankedWord.pronunciation : await fetchPronunciationData(word),
-      definitions: order.map(definitionOf),
-      timer: timerForDefinition(definition),
-      band: clampBand(row.band ?? bankedWord?.difficulty_band),
+      ...layOutQuestion({
+        historyId: row.wordigoHistoryID,
+        type: row.questionType,
+        band: clampBand(row.band ?? banked.get(subjectId)?.difficulty_band),
+        timer: timerForDefinition(subject.definition),
+        order,
+        subjectId,
+        facts: senseId => facts.get(senseId),
+      }),
       winnowed: removed.map(senseId => order.indexOf(senseId)).filter(index => index >= 0),
       divulged: row.divulged,
     });
@@ -1483,7 +1629,10 @@ export async function divulgeWord(params: WordRequest, caller: GameCaller): Prom
   }
 
   return {
-    options: await loadOptionDetails(record.senseid, storedDisplayOrder(record)),
+    options: await loadOptionDetails(record.senseid, storedDisplayOrder(record), {
+      questionType: record.questionType,
+      subjectSenseId: record.promptSenseId ?? record.senseid,
+    }),
   };
 }
 
@@ -1517,9 +1666,15 @@ interface CompleteGameResult {
 
 /** A word the player got wrong, with what it means and what they took it for. */
 interface MissedWord {
+  /** The kind of question it was */
+  questionType: string;
+  /** The word the question was about */
   word: string;
   posName?: string;
   definition: string;
+  /** For "pick the opposite" and "not a meaning": the right pick, and its definition */
+  answerWord?: string;
+  answerDefinition?: string;
   /** The definition the player picked instead, and the word it really belongs to */
   chosenDefinition?: string;
   chosenWord?: string;
@@ -1653,6 +1808,14 @@ async function buildGameResults(gameId: number): Promise<CompleteGameResult> {
 
   const missed = answered.filter(row => row.wordigoResult !== CORRECT_RESULT);
 
+  // The word a missed question was about, when that is not its right answer
+  const promptIds = missed.map(row => row.promptSenseId).filter((id): id is number => id !== null);
+  const prompts = promptIds.length === 0 ? [] : await prisma.senses.findMany({
+    where: { senseid: { in: promptIds } },
+    include: { words: true, synsets: true, casedwords: true },
+  });
+  const promptById = new Map(prompts.map(sense => [sense.senseid, sense]));
+
   const results: CompleteGameResult = {
     mode: game.mode,
     finalScore,
@@ -1663,13 +1826,21 @@ async function buildGameResults(gameId: number): Promise<CompleteGameResult> {
     strikes: strikesOf(game),
     reason: (game.failReason as CompleteReason) || 'completed',
     bestStreak: game.best_streak,
-    missedWords: missed.map(row => ({
-      word: displayWordOfSense(row.correctSense),
-      posName: posName(row.correctSense.synsets.pos),
-      definition: row.correctSense.synsets.definition,
-      chosenDefinition: row.selectedSense?.synsets.definition,
-      chosenWord: row.selectedSense ? displayWordOfSense(row.selectedSense) : undefined,
-    })),
+    missedWords: missed.map(row => {
+      const subject = (row.promptSenseId !== null ? promptById.get(row.promptSenseId) : undefined) ?? row.correctSense;
+      const aboutAnotherWord = subject !== row.correctSense;
+
+      return {
+        questionType: row.questionType,
+        word: displayWordOfSense(subject),
+        posName: posName(subject.synsets.pos),
+        definition: subject.synsets.definition,
+        answerWord: aboutAnotherWord ? displayWordOfSense(row.correctSense) : undefined,
+        answerDefinition: aboutAnotherWord ? row.correctSense.synsets.definition : undefined,
+        chosenDefinition: row.selectedSense?.synsets.definition,
+        chosenWord: row.selectedSense ? displayWordOfSense(row.selectedSense) : undefined,
+      };
+    }),
     sequence: answered.map(row => row.wordigoResult === CORRECT_RESULT),
     timeRemaining: game.timeRemaining ?? 0,
     totalPointsAllTime: game.userID ? user?.total_points_all_time || 0 : undefined,
@@ -1769,7 +1940,7 @@ export async function fetchNextBatch(
   // Get all sense IDs already issued in this game to avoid duplicates
   const usedHistory = await prisma.wordigo_history.findMany({
     where: { wordigoGameID: gameId },
-    select: { senseid: true },
+    select: { senseid: true, promptSenseId: true },
   });
 
   // The game's own band: fixed for a chosen difficulty, wherever the player
@@ -1790,7 +1961,8 @@ export async function fetchNextBatch(
       deviceSelection: game.selection as unknown as ResolvedWordSelection | null,
     },
     clampBand(band),
-    usedHistory.map(h => h.senseid)
+    // The word each question was about, which is not always its right answer
+    usedHistory.map(h => h.promptSenseId ?? h.senseid)
   );
 
   const issuedWords = await issueWords(game, words);

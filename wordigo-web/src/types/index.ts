@@ -17,7 +17,12 @@ export interface DifficultyPreset {
  */
 export interface PreloadedWord {
   historyId: number;
+  /** The kind of question (see game/questionTypes.ts). The classic kind if not given. */
+  type?: string;
+  /** The word the question is about. Empty for 'word', where the word is the answer. */
   word: string;
+  /** For 'word': the definition to find the word for */
+  prompt?: string;
   pos?: string;
   posName?: string;
   pronunciation?: {
@@ -26,7 +31,10 @@ export interface PreloadedWord {
     syllableCount: number;
     formattedSyllables: string;
   };
-  /** The four definitions, in the order to show them. Referred to by position (0-3). */
+  /**
+   * The four options, in the order to show them, referred to by position
+   * (0-3). Definitions, or words for the kinds whose options are words.
+   */
   definitions: string[];
   timer: number;
   /** The word's difficulty band (1-5): what a right answer is scored at */
@@ -43,6 +51,8 @@ export interface PreloadedWord {
  */
 export interface OptionDetail {
   word: string;
+  /** What the word means in this sense */
+  definition?: string;
   pos?: string;
   posName?: string;
   ipa?: string;
@@ -148,9 +158,15 @@ export interface CompleteGameResponse {
 
 /** A word the player got wrong, with what it means and what they took it for. */
 export interface MissedWord {
+  /** The kind of question it was */
+  questionType?: string;
+  /** The word the question was about */
   word: string;
   posName?: string;
   definition: string;
+  /** For "pick the opposite" and "not a meaning": the right pick, and its definition */
+  answerWord?: string;
+  answerDefinition?: string;
   chosenDefinition?: string;
   chosenWord?: string;
 }
@@ -219,6 +235,10 @@ export interface WordDefinition {
 
 export interface WordHistoryEntry {
   historyId: number;
+  /** The kind of question it was */
+  questionType?: string;
+  /** The word the question was about, when that is not the right answer itself */
+  subject?: WordDefinition;
   defOrder: number;
   correctWord: WordDefinition;
   wrongDefinitions: WordDefinition[];

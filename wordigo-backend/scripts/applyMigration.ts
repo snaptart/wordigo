@@ -31,6 +31,7 @@ export const MIGRATIONS = [
   'migrations/add_guest_selection.sql',
   'migrations/add_game_mode.sql',
   'migrations/add_timed_modes.sql',
+  'migrations/add_question_types.sql',
 ];
 
 /** Split a migration file into statements, dropping comments and blank lines. */

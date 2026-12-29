@@ -4,6 +4,7 @@ import type { GameHistoryEntry, WordHistoryEntry } from '../types/index';
 import './GameHistory.css';
 import PageHeader from './PageHeader';
 import { useAuth } from '../hooks/useAuth';
+import { QUESTION_TYPE_WORD, QUESTION_TYPE_NOT_MEANING, QUESTION_TYPE_ANTONYM, questionTypeName } from '../game/questionTypes';
 
 const GAMES_PER_PAGE = 10;
 
@@ -100,22 +101,40 @@ function GameHistory() {
           <span aria-hidden="true">{word.isCorrect ? '✓' : '✗'}</span>
           <span className="visually-hidden">{word.isCorrect ? 'Right: ' : 'Wrong: '}</span>
         </span>
-        <span className="entry-word entry-word-sub">{word.correctWord.word}</span>
+        {/* The word the question was about: the right answer itself, except for "opposite" and "not a meaning" */}
+        <span className="entry-word entry-word-sub">{(word.subject ?? word.correctWord).word}</span>
         <span className="entry-meta history-word-meta">
           [{[
+            questionTypeName(word.questionType)?.toUpperCase(),
             word.correctWord.difficultyBand ? `BAND ${word.correctWord.difficultyBand}` : null,
             (STRATEGY_NAMES[word.selectionStrategy] ?? word.selectionStrategy).toUpperCase(),
           ].filter(Boolean).join(' · ')}]
         </span>
-        <span className="entry-def">: {word.correctWord.definition}</span>
+        <span className="entry-def">: {(word.subject ?? word.correctWord).definition}</span>
 
-        {word.userSelection && !word.isCorrect && (
+        {word.questionType === QUESTION_TYPE_ANTONYM ? (
+          <span className="entry-note">
+            its opposite is <strong>{word.correctWord.word}</strong>
+            {word.userSelection && !word.isCorrect && <>; you chose <strong>{word.userSelection.word}</strong></>}
+          </span>
+        ) : word.questionType === QUESTION_TYPE_NOT_MEANING ? (
+          <span className="entry-note">
+            not one of its meanings: “{word.correctWord.definition}”, which is <strong>{word.correctWord.word}</strong>
+            {word.userSelection && !word.isCorrect && <>; you chose “{word.userSelection.definition}”, which it does mean</>}
+          </span>
+        ) : word.questionType === QUESTION_TYPE_WORD ? (
+          word.userSelection && !word.isCorrect && (
+            <span className="entry-note">
+              you chose <strong>{word.userSelection.word}</strong>, which is “{word.userSelection.definition}”
+            </span>
+          )
+        ) : word.userSelection && !word.isCorrect && (
           <span className="entry-note">
             you chose “{word.userSelection.definition}”, which is <strong>{word.userSelection.word}</strong>
           </span>
         )}
 
-        {word.wrongDefinitions.length > 0 && (
+        {word.wrongDefinitions.length > 0 && word.questionType !== QUESTION_TYPE_NOT_MEANING && (
           <span className="entry-note history-also-offered">
             also offered:{' '}
             {word.wrongDefinitions.map((wrong, wrongIndex) => (

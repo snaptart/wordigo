@@ -21,6 +21,7 @@ There is no Redis, no WebSocket server and no Next.js; older documents in this r
 - **The server is the referee.** The browser gets a word and four definitions in display order. It answers with a position, and only then learns which was right. Scores, strikes, streaks and hints are all kept by the server (`wordigo-backend/src/services/gameService.ts`, with the rules themselves in `src/game/`).
 - **Questions come from a question bank.** `npm run generate:questions` builds every question ahead of time (a word plus a pool of fair wrong answers) into `wordigo_questions` and `wordigo_question_options`, applying the curation rules in `src/questionBank/`. A game then reads a handful of rows. If the bank cannot supply enough, a question is built live from the dictionary (`liveQuestionService.ts`), which is much slower.
 - **Difficulty bands 1 to 5** decide how close the wrong answers sit to the right one, as `difficulty_rules.md` lays out, and how many points a word is worth. A word's band comes from how common the word is (`src/questionBank/rarity.ts`). In bands 4 and 5 one wrong answer may be a look-alike: the definition of "progeny" for "prodigy" (`lookalikes.ts`).
+- **Four kinds of question.** The classic one is a word and four definitions. The bank also holds, under `question_type`: `word` (a definition and four words: which word is this?), `antonym` (pick the opposite) and `not_meaning` (three real meanings of a word and one that is not, bands 4 and 5 only). All follow the same closeness rule, are only built for words that already have a classic question, and are judged by the server the same way. Endless runs and sprints mix them in, about three in ten, with the classic kind always the majority (`src/game/mix.ts`); the daily challenge stays classic. Fill-the-blank was tried and not built: WordNet's example sentences are too short to rule out close wrong answers (`src/questionBank/questionTypes.ts`).
 - **Scoring** is the same for guests and accounts: word band × (10 + streak bonus), a quarter off per winnow hint, nothing for a divulged word (`src/game/scoring.ts`).
 - **Word Categories** in Settings are the only thing that decides which kinds of words, and names of people and places, a player is asked. Accounts save them on the server; guests keep them on their device.
 - **Runs can be resumed.** A run stays open until it ends, so a refresh or the back button loses nothing (`GET /api/game/current`).
@@ -66,9 +67,10 @@ cd wordigo-backend
 npm run generate:questions                                  # dry run: counts, a comparison with the bank as it is, sample questions
 npm run generate:questions -- --write --replace             # write it
 npm run generate:questions -- --write --replace --compact   # ...and give back the space the old rows held
+npm run generate:questions -- --types word,antonym --write --replace   # only some question types
 ```
 
-Replacing is safe while the game is live: the new questions are written alongside the old ones and switched on in one statement. It refuses to run if the set of words asked would change, unless `--allow-word-changes` is given. The live fallback (`liveQuestionService.ts`) still uses the older bands in `wordigo_difficulty_calculated`.
+Replacing is safe while the game is live: the new questions are written alongside the old ones and switched on in one statement, one question type at a time. Nothing is written once the database reaches 450 MB. It refuses to run if the set of words asked would change, unless `--allow-word-changes` is given. The live fallback (`liveQuestionService.ts`) still uses the older bands in `wordigo_difficulty_calculated`.
 
 After changing `prisma/schema.prisma` by hand to match, run `npx prisma generate`. Do not run `prisma format`: it rewrites the whole schema file. `.gitignore` excludes `*.sql`, so a new migration needs `git add -f`.
 
@@ -77,12 +79,13 @@ After changing `prisma/schema.prisma` by hand to match, run `npx prisma generate
 ```bash
 cd wordigo-backend
 npx tsc --noEmit                 # type-check
-npm test                         # unit tests: scoring, strikes, adaptive difficulty, the clock, syllables, the question bank
+npm test                         # unit tests: scoring, strikes, adaptive difficulty, the clock, the question types and their mix, syllables, the question bank
 npm run check:guest              # plays guest games over HTTP against a running API
 npm run check:hints -- <account> # hints and adaptive difficulty, as a test account
 npm run check:categories         # Word Categories and the question bank (read-only)
 npm run check:reset -- <account> # password reset, as a test account
 npm run check:timed -- <account> # sprint and the daily challenge: the clock, one attempt a day, the leaderboard
+npm run check:types              # the other kinds of question, each checked against the dictionary
 
 cd wordigo-web
 npm run build                    # type-check and build

@@ -466,6 +466,9 @@ model wordigo_history {
   // Added by migrations/add_gameplay_columns.sql
   band             Int?      @db.SmallInt
   answeredAt       DateTime? @map("answered_at") @db.Timestamp(6)
+  // Added by migrations/add_question_types.sql
+  questionType     String    @default("definition") @map("question_type") @db.VarChar(20)
+  promptSenseId    Int?      @map("prompt_senseid")
   falseSense       senses   @relation("wordigo_history_senseid_falseTosenses", fields: [senseidFalse], references: [senseid])
   correctSense     senses   @relation("wordigo_history_senseidTosenses", fields: [senseid], references: [senseid])
   selectedSense    senses?  @relation("wordigo_history_senseid_selectedTosenses", fields: [senseidSelected], references: [senseid])
@@ -498,6 +501,8 @@ model wordigo_questions {
   word_length           Int      @db.SmallInt
   distractor_sense_ids  Int[]
   distractor_strategies String[]
+  // Added by migrations/add_question_types.sql: the right picks, when not the word itself
+  answer_sense_ids      Int[]    @default([])
   rand_key              Float    @default(dbgenerated("random()"))
   is_active             Boolean  @default(true)
   rules_version         Int      @default(1) @db.SmallInt

@@ -31,7 +31,8 @@ const LEAKY_KEYS = [
   'examples', 'synonyms',
 ];
 
-const EXPECTED_WORD_KEYS = ['band', 'definitions', 'historyId', 'pos', 'posName', 'pronunciation', 'timer', 'word'];
+// 'prompt' is only sent with a "which word is this?" question
+const EXPECTED_WORD_KEYS = ['band', 'definitions', 'historyId', 'pos', 'posName', 'prompt', 'pronunciation', 'timer', 'type', 'word'];
 
 run(async () => {
   const session = `session_check_${Date.now()}`;
@@ -127,7 +128,14 @@ run(async () => {
   check('divulge returns four entries', r.status === 200 && r.data.options.length === 4, r.text);
   const entries = r.data.options;
   const answerEntry = entries[positions[3]];
-  check('the entry at the right position is the word itself', String(answerEntry.word).toLowerCase() === String(w3.word).toLowerCase() && answerEntry.strategy === 'correct', { entry: answerEntry, word: w3.word });
+  // The right pick is the word itself in a classic question, the word the definition belongs to in
+  // "which word is this?", and another word altogether in "opposite" and "not a meaning"
+  const rightPickFits = w3.type === 'word'
+    ? answerEntry.definition === w3.prompt
+    : w3.type === 'definition'
+      ? String(answerEntry.word).toLowerCase() === String(w3.word).toLowerCase()
+      : String(answerEntry.word).toLowerCase() !== String(w3.word).toLowerCase();
+  check('the entry at the right position is the right pick', rightPickFits && answerEntry.strategy === 'correct', { entry: answerEntry, word: w3.word, type: w3.type });
   check('only one entry is marked correct', entries.filter((e: any) => e.strategy === 'correct').length === 1);
   check('every entry names a word', entries.every((e: any) => typeof e.word === 'string' && e.word.length > 0), entries.map((e: any) => e.word));
   check('the answer carries example and synonym lists; the others do not', Array.isArray(answerEntry.examples) && Array.isArray(answerEntry.synonyms) && entries.every((e: any, i: number) => i === positions[3] || (e.examples === undefined && e.synonyms === undefined)), entries.map((e: any) => [e.word, e.examples?.length, e.synonyms?.length]));
@@ -152,7 +160,9 @@ run(async () => {
   const resumed = open.data.game;
   check('it carries the score, streak and strikes so far', resumed.sessionScore === expectedScore && resumed.streak === 1 && resumed.strikes === 1 && resumed.wordsCompleted === 5 && resumed.correctWords === 4, { score: resumed.sessionScore, streak: resumed.streak, strikes: resumed.strikes, done: resumed.wordsCompleted });
   check('it holds the words not yet answered, in order', JSON.stringify(resumed.words.map((w: any) => w.historyId)) === JSON.stringify(words.slice(5).map((w: any) => w.historyId)), resumed.words.map((w: any) => w.historyId));
-  check('each is the same question as before: same word, same definitions in the same order', resumed.words.every((w: any, i: number) => w.word === words[5 + i].word && JSON.stringify(w.definitions) === JSON.stringify(words[5 + i].definitions)));
+  check('each is the same question as before: same kind, same word, same options in the same order', resumed.words.every((w: any, i: number) =>
+    w.type === words[5 + i].type && w.word === words[5 + i].word && w.prompt === words[5 + i].prompt
+    && JSON.stringify(w.definitions) === JSON.stringify(words[5 + i].definitions)));
   const resumeLeaks = LEAKY_KEYS.filter(key => open.text.includes(`"${key}"`));
   check('and gives no answer away', resumeLeaks.length === 0, resumeLeaks);
   open = await get('/game/current?mode=endless', stranger);
@@ -205,12 +215,19 @@ run(async () => {
   const placeDomains: Array<{ lexdomain_id: number }> = await prisma.$queryRawUnsafe(
     `SELECT m.lexdomain_id FROM category_group_mappings m JOIN category_groups g ON g.id = m.group_id WHERE g.group_key = 'places_locations'`);
   const placeDomainIds = new Set(placeDomains.map(row => row.lexdomain_id));
-  const domainsOf = async (historyIds: number[]) => {
-    const rows: Array<{ lexdomainid: number }> = await prisma.$queryRawUnsafe(
-      `SELECT sy.lexdomainid FROM wordigo_history h JOIN senses s ON s.senseid = h.senseid JOIN synsets sy ON sy.synsetid = s.synsetid
+  // The category and length of the word each question is about (not always its right answer)
+  const subjectsOf = async (historyIds: number[]) => {
+    const rows: Array<{ lexdomainid: number; letters: number }> = await prisma.$queryRawUnsafe(
+      `SELECT sy.lexdomainid, length(w.lemma)::int AS letters
+         FROM wordigo_history h
+         JOIN senses s ON s.senseid = COALESCE(h.prompt_senseid, h.senseid)
+         JOIN synsets sy ON sy.synsetid = s.synsetid
+         JOIN words w ON w.wordid = s.wordid
         WHERE h."wordigo_history_ID" = ANY($1::int[])`, historyIds);
-    return rows.map(row => row.lexdomainid);
+    return rows;
   };
+  const domainsOf = async (historyIds: number[]) => (await subjectsOf(historyIds)).map(row => row.lexdomainid);
+  const lengthsOf = async (historyIds: number[]) => (await subjectsOf(historyIds)).map(row => row.letters);
 
   const filtered = await post('/game/start', {
     difficulty: 'medium', sessionId: side, timerEnabled: false,
@@ -218,10 +235,12 @@ run(async () => {
   }, side);
   let filteredDomains = await domainsOf(filtered.data.words.map((w: any) => w.historyId));
   check('Word Categories from the device are honoured', filtered.status === 200 && filtered.data.words.length === 10 && filteredDomains.every(id => placeDomainIds.has(id)), filteredDomains);
-  check('...and so is the word length', filtered.data.words.every((w: any) => w.word.length <= 7), filtered.data.words.map((w: any) => w.word));
+  let filteredLengths = await lengthsOf(filtered.data.words.map((w: any) => w.historyId));
+  check('...and so is the word length', filteredLengths.length === 10 && filteredLengths.every(letters => letters <= 7), filteredLengths);
   const filteredBatch = await post('/game/fetch-next-batch', { gameId: filtered.data.gameId, batchSize: 5 }, side);
   filteredDomains = await domainsOf(filteredBatch.data.words.map((w: any) => w.historyId));
-  check('later batches keep the same filters', filteredBatch.data.words.length === 5 && filteredDomains.every(id => placeDomainIds.has(id)) && filteredBatch.data.words.every((w: any) => w.word.length <= 7), filteredBatch.data.words.map((w: any) => w.word));
+  filteredLengths = await lengthsOf(filteredBatch.data.words.map((w: any) => w.historyId));
+  check('later batches keep the same filters', filteredBatch.data.words.length === 5 && filteredDomains.every(id => placeDomainIds.has(id)) && filteredLengths.every(letters => letters <= 7), filteredLengths);
   await post('/game/complete', { gameId: filtered.data.gameId, timeRemaining: 0, reason: 'quit' }, side);
 
   const junk = await post('/game/start', {
@@ -255,11 +274,26 @@ run(async () => {
   check('...and still says which definition was right, so it can be shown first', r.data.correctIndex === positions[6], r.data.correctIndex);
   const final = r.data.gameResults;
   check('results: 4 right of 7 answered, the banked score, best streak 2', final.correctWords === 4 && final.wordsCompleted === 7 && final.finalScore === expectedScore && final.reason === 'strikes' && final.bestStreak === 2, final);
-  const missedNames = final.missedWords.map((m: any) => String(m.word).toLowerCase());
-  check('results list the three missed words, in order', JSON.stringify(missedNames) === JSON.stringify([w2, w5, w6].map((w: any) => String(w.word).toLowerCase())), missedNames);
+  // The list names the word each question was about. For "which word is this?" the browser was
+  // never sent that word, so it is recognised by the definition that was the question.
+  const missedQuestions = [w2, w5, w6];
+  check('results list the three missed words, in order', final.missedWords.length === 3 && final.missedWords.every((m: any, i: number) => {
+    const word = missedQuestions[i];
+    if (m.questionType !== word.type) return false;
+    return word.type === 'word' ? m.definition === word.prompt : String(m.word).toLowerCase() === String(word.word).toLowerCase();
+  }), final.missedWords.map((m: any) => m.word));
   check('each missed word has its definition, and what was picked instead', final.missedWords.every((m: any, i: number) => {
-    const word = [w2, w5, w6][i];
-    return word.definitions.includes(m.definition) && word.definitions.includes(m.chosenDefinition) && m.definition !== m.chosenDefinition && typeof m.chosenWord === 'string' && m.chosenWord.length > 0;
+    const word = missedQuestions[i];
+    const offered = (text: unknown) => typeof text === 'string' && word.definitions.includes(text);
+    if (typeof m.definition !== 'string' || m.definition.length === 0) return false;
+    switch (word.type) {
+      // Options were words: the right word and the one picked are both among them
+      case 'word': return offered(m.word) && offered(m.chosenWord) && m.word !== m.chosenWord;
+      case 'antonym': return offered(m.answerWord) && offered(m.chosenWord) && m.answerWord !== m.chosenWord;
+      // Options were definitions: the one that is not a meaning, and the real meaning picked instead
+      case 'not_meaning': return offered(m.answerDefinition) && offered(m.chosenDefinition) && m.answerDefinition !== m.chosenDefinition;
+      default: return offered(m.definition) && offered(m.chosenDefinition) && m.definition !== m.chosenDefinition && typeof m.chosenWord === 'string' && m.chosenWord.length > 0;
+    }
   }), final.missedWords);
 
   r = await answer(gameId, w6.historyId, (positions[6] + 3) % 4);

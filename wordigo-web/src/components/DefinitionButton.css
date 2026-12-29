@@ -126,6 +126,14 @@
 }
 
 /* Picked, and waiting for the server to say whether it was right */
+/* An option that is a word to choose, set like a headword */
+.definition-text.option-word {
+  font-family: var(--font-secondary);
+  font-weight: var(--font-weight-semibold);
+  font-size: var(--font-size-lg);
+  color: var(--color-text-black);
+}
+
 .definition-button.selected {
   background-color: rgba(0, 0, 0, 0.06);
 }

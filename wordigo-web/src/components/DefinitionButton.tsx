@@ -3,7 +3,10 @@ import type { OptionDetail } from '../types/index';
 import './DefinitionButton.css';
 
 interface DefinitionButtonProps {
+  /** The option's text: a definition, or a word when `showsWord` is set */
   definition: string;
+  /** The option is a word to choose, not a definition (pick the word, pick the opposite) */
+  showsWord?: boolean;
   onClick: () => void;
   isSelected: boolean;
   isCorrect?: boolean;
@@ -45,6 +48,7 @@ function highlightWord(example: string, word: string): ReactNode {
 
 export default function DefinitionButton({
   definition,
+  showsWord = false,
   onClick,
   isSelected,
   isCorrect,
@@ -75,12 +79,14 @@ export default function DefinitionButton({
     </span>
   ) : null;
 
-  // Before the entries are revealed: just the definition
+  // Before the entries are revealed: just the definition, or just the word
   if (!detail) {
     return (
       <button className={classNames.join(' ')} onClick={onClick} disabled={disabled}>
         <div className="definition-content">
-          <span className="definition-text">{mark}: {definition}</span>
+          {showsWord
+            ? <span className="definition-text option-word">{mark}{definition}</span>
+            : <span className="definition-text">{mark}: {definition}</span>}
         </div>
       </button>
     );
@@ -108,7 +114,8 @@ export default function DefinitionButton({
           </span>
         )}
 
-        <span className="definition-text">: {definition}</span>
+        {/* An option that was a word is revealed with what that word means */}
+        <span className="definition-text">: {showsWord ? detail.definition ?? '' : definition}</span>
 
         {isAnswer && detail.examples && detail.examples.length > 0 && (
           <span className="entry-examples">

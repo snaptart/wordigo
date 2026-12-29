@@ -7,6 +7,7 @@
  *
  * Options:
  *   --collection people,places   only these collections (general, people, places; default all)
+ *   --types word,antonym         only these question types (definition, word, not_meaning, antonym; default all)
  *   --band 3,4                   only these difficulty bands
  *   --limit 500                  at most this many questions per collection and band
  *   --seed 7                     seed for the random choices (default 1; same seed, same questions)
@@ -22,6 +23,11 @@
  * Replacing refuses to run if the words that would be asked differ from the
  * words asked now, unless --allow-word-changes is given: changing the bands or
  * the wrong answers must not quietly change which words are in the game.
+ *
+ * The other question types (word, not_meaning, antonym) are built from the
+ * classic type's words and written one type at a time, each with its own
+ * switch-over. Nothing is written if the database is already at its size
+ * limit (450 MB): a full database stops the game, an incomplete bank does not.
  *
  * Replacing leaves the old rows' space behind as dead space inside the two
  * tables (about 80 MB for a full rebuild), which still counts toward the
@@ -42,9 +48,20 @@ import { loadLexicon } from '../src/questionBank/loadLexicon';
 import { generateQuestionBank, BankQuestion, BankOption, QUESTION_TYPE_DEFINITION } from '../src/questionBank/generator';
 import { createRng } from '../src/questionBank/distractors';
 import { drawFromPool } from '../src/questionBank/draw';
-import { Collection, ALL_COLLECTIONS, CURATION_RULES_VERSION } from '../src/questionBank/curation';
+import { Collection, ALL_COLLECTIONS, DEFAULT_COLLECTION, CURATION_RULES_VERSION } from '../src/questionBank/curation';
+import {
+  QUESTION_TYPES,
+  QUESTION_TYPE_NOT_MEANING,
+  QUESTION_TYPE_ANTONYM,
+  QuestionType,
+  isQuestionType,
+  TRUE_MEANINGS_SHOWN,
+} from '../src/questionBank/questionTypes';
 
 const INSERT_BATCH_SIZE = 1000;
+
+/** Nothing more is written once the database is this big (the plan allows 512 MB). */
+const MAX_DATABASE_BYTES = 450 * 1024 * 1024;
 
 interface Args {
   write: boolean;
@@ -52,6 +69,7 @@ interface Args {
   allowWordChanges: boolean;
   compact: boolean;
   collections: Collection[];
+  types: QuestionType[];
   bands?: number[];
   limitPerBand?: number;
   seed: number;
@@ -59,7 +77,7 @@ interface Args {
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { write: false, replace: false, allowWordChanges: false, compact: false, collections: ALL_COLLECTIONS, seed: 1, samples: 4 };
+  const args: Args = { write: false, replace: false, allowWordChanges: false, compact: false, collections: ALL_COLLECTIONS, types: [...QUESTION_TYPES], seed: 1, samples: 4 };
 
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
@@ -79,6 +97,13 @@ function parseArgs(argv: string[]): Args {
         const unknown = names.filter(name => !ALL_COLLECTIONS.includes(name as Collection));
         if (unknown.length > 0) throw new Error(`Unknown collection: ${unknown.join(', ')} (choose from ${ALL_COLLECTIONS.join(', ')})`);
         args.collections = names as Collection[];
+        break;
+      }
+      case '--types': {
+        const names = value().split(',');
+        const unknown = names.filter(name => !isQuestionType(name));
+        if (unknown.length > 0) throw new Error(`Unknown question type: ${unknown.join(', ')} (choose from ${QUESTION_TYPES.join(', ')})`);
+        args.types = names as QuestionType[];
         break;
       }
       case '--band': args.bands = value().split(',').map(Number).filter(n => n >= 1 && n <= 5); break;
@@ -122,9 +147,56 @@ function printQuestion(question: BankQuestion, options: Map<number, BankOption>,
   }
 }
 
-function printSamples(questions: BankQuestion[], options: Map<number, BankOption>, perGroup: number, seed: number) {
+/** Print a question of one of the other types the way a player would meet it. */
+function printTypedQuestion(question: BankQuestion, options: Map<number, BankOption>, rng: () => number) {
+  const subject = options.get(question.senseId)!;
+  const pool = question.distractorSenseIds.map((senseId, i) => ({
+    option: options.get(senseId)!,
+    strategy: question.distractorStrategies[i],
+  }));
+  const answers = (question.answerSenseIds ?? []).map(senseId => options.get(senseId)!);
+
+  if (question.questionType === QUESTION_TYPE_NOT_MEANING) {
+    const real = [subject, ...pool.slice(0, TRUE_MEANINGS_SHOWN - 1).map(entry => entry.option)];
+    console.log(`  Which is NOT a meaning of "${subject.word}"? (band ${question.difficultyBand}; ${pool.length + 1} real meanings, ${answers.length} odd ones out stored)`);
+    for (const option of real) console.log(`      ${option.definition}`);
+    console.log(`    + ${answers[0].definition}   [${answers[0].word}]`);
+    return;
+  }
+
+  const drawn = drawFromPool(pool, entry => entry.strategy, rng);
+  if (question.questionType === QUESTION_TYPE_ANTONYM) {
+    console.log(`  The opposite of "${subject.word}" (${subject.definition.slice(0, 60)}; band ${question.difficultyBand})`);
+    console.log(`    + ${answers.map(answer => answer.word).join(' / ')}`);
+  } else {
+    console.log(`  "${subject.definition}" (${subject.posName}, band ${question.difficultyBand})`);
+    console.log(`    + ${subject.word}`);
+  }
+  console.log(`      ${drawn.map(entry => `${entry.option.word} [${entry.strategy}]`).join(', ')}`);
+}
+
+function printTypedSamples(questions: BankQuestion[], options: Map<number, BankOption>, perGroup: number, seed: number) {
+  if (perGroup <= 0) return;
+  const rng = createRng(seed + 2000);
+
+  for (const type of QUESTION_TYPES) {
+    if (type === QUESTION_TYPE_DEFINITION) continue;
+    for (const band of [1, 2, 3, 4, 5]) {
+      const group = questions.filter(q => q.questionType === type && q.difficultyBand === band);
+      if (group.length === 0) continue;
+
+      console.log(`\nSample questions: type ${type}, band ${band}   (+ right answer)`);
+      for (let i = 0; i < perGroup; i++) {
+        printTypedQuestion(group[Math.floor(rng() * group.length)], options, rng);
+      }
+    }
+  }
+}
+
+function printSamples(allQuestions: BankQuestion[], options: Map<number, BankOption>, perGroup: number, seed: number) {
   if (perGroup <= 0) return;
   const rng = createRng(seed + 1000);
+  const questions = allQuestions.filter(question => question.questionType === QUESTION_TYPE_DEFINITION);
 
   for (const collection of ALL_COLLECTIONS) {
     for (const band of [1, 2, 3, 4, 5]) {
@@ -205,42 +277,66 @@ function compareWithExisting(existing: ExistingQuestion[], questions: BankQuesti
   return added + removed;
 }
 
+async function databaseBytes(): Promise<number> {
+  const rows = await prisma.$queryRawUnsafe<Array<{ bytes: bigint }>>(
+    'SELECT pg_database_size(current_database()) AS bytes'
+  );
+  return Number(rows[0].bytes);
+}
+
+/** Refuse to add data to a database that is at its size limit. */
+async function assertRoomToWrite(what: string) {
+  const bytes = await databaseBytes();
+  if (bytes >= MAX_DATABASE_BYTES) {
+    throw new Error(
+      `Stopped before writing ${what}: the database is ${Math.round(bytes / 1048576)} MB, `
+      + `at or over the ${Math.round(MAX_DATABASE_BYTES / 1048576)} MB limit. `
+      + 'Free some space (re-run with --compact, or VACUUM FULL the question bank tables) and run it again.'
+    );
+  }
+}
+
+/** The collections a question type has rows in: names are only asked the classic way. */
+function collectionsOf(type: QuestionType, collections: Collection[]): Collection[] {
+  return type === QUESTION_TYPE_DEFINITION ? collections : collections.filter(collection => collection === DEFAULT_COLLECTION);
+}
+
 async function writeBank(
   questions: BankQuestion[],
   options: Map<number, BankOption>,
   collections: Collection[],
-  replace: boolean
+  types: QuestionType[],
+  replace: boolean,
+  compact: boolean
 ) {
-  const replacingEverything = ALL_COLLECTIONS.every(collection => collections.includes(collection));
+  const replacingEverything = ALL_COLLECTIONS.every(collection => collections.includes(collection))
+    && QUESTION_TYPES.every(type => types.includes(type));
 
-  let existing: number;
-  let nextVariant: number;
   try {
-    existing = await prisma.wordigo_questions.count({
-      where: { question_type: QUESTION_TYPE_DEFINITION, collection: { in: collections as string[] } },
-    });
     await prisma.wordigo_question_options.count();
-
-    // Each generation is written under its own variant number, so the new set
-    // can sit beside the old one until it is switched on
-    const newest = await prisma.wordigo_questions.aggregate({
-      where: { question_type: QUESTION_TYPE_DEFINITION },
-      _max: { variant: true },
-    });
-    nextVariant = (newest._max.variant ?? -1) + 1;
+    for (const type of types) {
+      const existing = await prisma.wordigo_questions.count({
+        where: { question_type: type, collection: { in: collectionsOf(type, collections) as string[] } },
+      });
+      if (existing > 0 && !replace) {
+        throw new Error(
+          `wordigo_questions already holds ${existing.toLocaleString()} questions of type ${type}. `
+          + 'Pass --replace to write the new set in their place.'
+        );
+      }
+    }
+    // The column the other types need (migrations/add_question_types.sql)
+    await prisma.$queryRawUnsafe('SELECT answer_sense_ids FROM wordigo_questions LIMIT 1');
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith('wordigo_questions already holds')) throw error;
     throw new Error(
-      'Could not read the question bank tables. Create them first with migrations/add_question_bank.sql.\n'
+      'Could not read the question bank tables. Create them first with migrations/add_question_bank.sql '
+      + 'and migrations/add_question_types.sql (npm run migrate:sql -- --all --apply).\n'
       + `(${error instanceof Error ? error.message.split('\n').pop() : error})`
     );
   }
 
-  if (existing > 0 && !replace) {
-    throw new Error(
-      `wordigo_questions already holds ${existing.toLocaleString()} questions in ${collections.join(', ')}. `
-      + 'Pass --replace to write the new set in their place.'
-    );
-  }
+  await assertRoomToWrite('anything');
 
   // 1. Options first, so a question never points at an option that is not
   //    there. Existing options are updated in place: an option is the same
@@ -263,8 +359,47 @@ async function writeBank(
     logProgress(offset, optionRows.length);
   }
 
+  // 2 to 4, one question type at a time: each type is switched over on its
+  //    own, so the space the old rows held can be given back before the next
+  for (const type of types) {
+    await writeQuestionsOfType(
+      type,
+      questions.filter(question => question.questionType === type),
+      collectionsOf(type, collections)
+    );
+
+    if (compact) {
+      await prisma.$executeRawUnsafe('VACUUM FULL wordigo_questions');
+    }
+  }
+
+  // 5. Options nothing refers to any more. Only safe to work out when the
+  //    whole bank was rebuilt: then the options just written are all there is.
+  if (replacingEverything) {
+    const orphans = await prisma.$executeRawUnsafe(
+      `DELETE FROM wordigo_question_options WHERE senseid <> ALL($1::int[])`,
+      optionRows.map(option => option.senseid)
+    );
+    console.log(`\n${orphans.toLocaleString()} answer options no longer used were removed`);
+  }
+}
+
+/** Write one type's questions beside the old ones, switch over, and remove the old ones. */
+async function writeQuestionsOfType(type: QuestionType, questions: BankQuestion[], collections: Collection[]) {
+  if (collections.length === 0) return;
+
+  await assertRoomToWrite(`the ${type} questions`);
+
+  // Each generation is written under its own variant number, so the new set
+  // can sit beside the old one until it is switched on
+  const newest = await prisma.wordigo_questions.aggregate({
+    where: { question_type: type },
+    _max: { variant: true },
+  });
+  const nextVariant = (newest._max.variant ?? -1) + 1;
+
   // 2. The new questions, switched off for now
-  console.log(`\nWriting ${questions.length.toLocaleString()} questions (generation ${nextVariant})...`);
+  console.log(`\nWriting ${questions.length.toLocaleString()} ${type} questions (generation ${nextVariant})...`);
   for (let offset = 0; offset < questions.length; offset += INSERT_BATCH_SIZE) {
     await prisma.wordigo_questions.createMany({
       data: questions.slice(offset, offset + INSERT_BATCH_SIZE).map(question => ({
@@ -278,6 +413,7 @@ async function writeBank(
         word_length: question.wordLength,
         distractor_sense_ids: question.distractorSenseIds,
         distractor_strategies: question.distractorStrategies,
+        answer_sense_ids: question.answerSenseIds ?? [],
         rules_version: question.rulesVersion,
         is_active: false,
       })),
@@ -287,13 +423,13 @@ async function writeBank(
 
   // 3. Switch over: one statement turns the new set on and the old set off,
   //    so every game sees either all of the old bank or all of the new one
-  console.log('\nSwitching to the new questions...');
+  console.log(`Switching to the new ${type} questions...`);
   const switched = await prisma.$executeRawUnsafe(
     `UPDATE wordigo_questions
         SET is_active = (variant = $1)
       WHERE question_type = $2 AND collection = ANY($3::text[])`,
     nextVariant,
-    QUESTION_TYPE_DEFINITION,
+    type,
     collections
   );
   console.log(`  ${switched.toLocaleString()} rows updated`);
@@ -301,22 +437,12 @@ async function writeBank(
   // 4. The old questions are no longer served: remove them
   const removed = await prisma.wordigo_questions.deleteMany({
     where: {
-      question_type: QUESTION_TYPE_DEFINITION,
+      question_type: type,
       collection: { in: collections as string[] },
       variant: { not: nextVariant },
     },
   });
   console.log(`  ${removed.count.toLocaleString()} old questions removed`);
-
-  // 5. Options nothing refers to any more. Only safe to work out when the
-  //    whole bank was rebuilt: then the options just written are all there is.
-  if (replacingEverything) {
-    const orphans = await prisma.$executeRawUnsafe(
-      `DELETE FROM wordigo_question_options WHERE senseid <> ALL($1::int[])`,
-      optionRows.map(option => option.senseid)
-    );
-    console.log(`  ${orphans.toLocaleString()} answer options no longer used were removed`);
-  }
 }
 
 function logProgress(offset: number, total: number) {
@@ -331,6 +457,7 @@ async function main() {
 
   console.log(`Question bank generator (curation rules v${CURATION_RULES_VERSION}, seed ${args.seed})`);
   console.log(`Collections: ${args.collections.join(', ')}`);
+  console.log(`Question types: ${args.types.join(', ')}`);
   console.log(args.write ? 'Mode: WRITE' : 'Mode: dry run (nothing will be written)');
 
   let started = Date.now();
@@ -341,6 +468,7 @@ async function main() {
   started = Date.now();
   const { questions, options, report } = generateQuestionBank(lexicon, {
     collections: args.collections,
+    types: args.types,
     bands: args.bands,
     limitPerBand: args.limitPerBand,
     seed: args.seed,
@@ -349,6 +477,7 @@ async function main() {
 
   printCounts('Questions by collection', report.questionsByCollection);
   printCounts('Questions by collection and band', report.questionsByCollectionAndBand, true);
+  printCounts('Questions by type and band', report.questionsByTypeAndBand, true);
   printCounts(`Ordinary words removed by curation rule (of ${report.sensesConsidered.toLocaleString()} senses)`, report.rejectedByReason);
   printCounts('Named entities removed by curation rule', report.properNounsRejectedByReason);
   console.log(`\nDropped for lack of three fair wrong answers: ${report.droppedForLackOfDistractors.toLocaleString()}`);
@@ -366,14 +495,18 @@ async function main() {
   }
 
   // A partial build (some bands, or a limit) is not comparable with the bank
-  const isFullBuild = !args.bands && !args.limitPerBand;
+  const isFullBuild = !args.bands && !args.limitPerBand && args.types.includes(QUESTION_TYPE_DEFINITION);
   const existing = await readExisting(args.collections);
   let wordsThatDiffer = 0;
   if (existing && existing.length > 0 && isFullBuild) {
-    wordsThatDiffer = compareWithExisting(existing, questions);
+    wordsThatDiffer = compareWithExisting(
+      existing,
+      questions.filter(question => question.questionType === QUESTION_TYPE_DEFINITION)
+    );
   }
 
   printSamples(questions, options, args.samples, args.seed);
+  printTypedSamples(questions, options, args.samples, args.seed);
 
   if (!args.write) {
     console.log('\nDry run only. Re-run with --write to store these questions.');
@@ -387,11 +520,10 @@ async function main() {
     );
   }
 
-  await writeBank(questions, options, args.collections, args.replace);
+  await writeBank(questions, options, args.collections, args.types, args.replace, args.compact);
 
   if (args.compact) {
-    console.log('\nCompacting the question bank tables...');
-    await prisma.$executeRawUnsafe('VACUUM FULL wordigo_questions');
+    console.log('\nCompacting the answer options table...');
     await prisma.$executeRawUnsafe('VACUUM FULL wordigo_question_options');
   }
 
