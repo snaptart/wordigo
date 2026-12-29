@@ -205,6 +205,12 @@ export interface NewGameOptions extends DeviceGameOptions {
   packKey?: string;
   /** For a guest's review: the senses of the words their device has down as missed */
   senseIds?: number[];
+  /**
+   * For a guest's themed run: the words their device's lexicon has down as
+   * known and as missed, so the run can bring the ones not met first
+   */
+  knownSenseIds?: number[];
+  missedSenseIds?: number[];
 }
 
 /** Start a game. The server attributes it to the logged-in user, if any. */

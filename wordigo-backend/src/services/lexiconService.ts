@@ -141,6 +141,28 @@ export async function getLexicon(
   };
 }
 
+/**
+ * What an account's lexicon says of some words: 'known' if its last answer to
+ * the word was right, 'missed' if it was wrong. A word it has not met is not
+ * in the map. This is the lexicon page's own reckoning (the `met` table
+ * above), asked about particular words: it is how a themed run knows which
+ * of its words a player has had, with nothing stored for the run itself.
+ */
+export async function getWordStatuses(userId: number, senseIds: number[]): Promise<Map<number, 'known' | 'missed'>> {
+  if (senseIds.length === 0) return new Map();
+
+  const rows = await prisma.$queryRawUnsafe<Array<{ senseid: number; last_result: number | null }>>(
+    `${MET}
+     SELECT met.senseid, last.wordigo_result AS last_result
+       FROM met
+       JOIN wordigo_history last ON last."wordigo_history_ID" = met.last_id
+      WHERE met.senseid = ANY($2::int[])`,
+    userId, senseIds
+  );
+
+  return new Map(rows.map(row => [row.senseid, row.last_result === CORRECT_RESULT ? 'known' as const : 'missed' as const]));
+}
+
 /** How an account has done at each band: answers given, and how many right. Divulged words are left out. */
 export async function getBandRecords(userId: number): Promise<BandRecord[]> {
   const rows = await prisma.$queryRawUnsafe<Array<{ band: number; answered: bigint; right_count: bigint }>>(

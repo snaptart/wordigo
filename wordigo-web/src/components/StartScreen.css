@@ -259,6 +259,23 @@
   font-size: var(--font-size-xl);
 }
 
+/* "plural noun" stays together when a long name sends it to the next line */
+.themed-run .mode-pos {
+  white-space: nowrap;
+}
+
+/* A theme whose every word is known: said in words, and marked */
+.themed-run.is-complete .mode-metadata {
+  color: var(--color-right-text);
+}
+
+.themed-run-mark {
+  font-family: var(--font-secondary);
+  font-style: normal;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-right-text);
+}
+
 /* Legacy mode title (fallback) */
 .mode-title {
   font-size: var(--font-size-3xl);

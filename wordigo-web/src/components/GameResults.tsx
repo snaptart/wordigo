@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { CompleteGameResponse, MissedWord } from '../types';
 import { track } from '../services/analytics';
 import { recallMissedOpen, rememberMissedOpen } from '../services/resultsMemory';
+import { deviceKnownCount } from '../services/lexicon';
 import ShareResult from './ShareResult';
 import { ThumbTab, ThumbTabs } from './ThumbTab';
 import { useAuth } from '../hooks/useAuth';
@@ -121,6 +122,12 @@ function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderbo
   const isPractice = isPlacement || isReview;
   const level = results.placement?.band;
 
+  // A themed run: which theme, and how far through it the player now is. An account's count comes with the
+  // results; a guest's lexicon is on this device (this run's answers are already in it), so it is counted here.
+  const pack = mode === 'pack' ? results.pack : undefined;
+  const packKnown = pack ? (user ? pack.known : deviceKnownCount(pack.senseIds)) : undefined;
+  const packComplete = !!pack && packKnown !== undefined && pack.words > 0 && packKnown >= pack.words;
+
   // The list of missed words opens the way the player last left it on this device: closed, the first time
   const [missedOpen, setMissedOpen] = useState(recallMissedOpen);
   const toggleMissed = () => {
@@ -141,6 +148,10 @@ function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderbo
           <span className="entry-meta">
             [{[
               `GAME - ${gameName(mode)}`,
+              // The same line the theme's card on the start screen carries
+              pack
+                ? `THEME - ${pack.headword}${packKnown === undefined ? '' : packComplete ? `, complete: all ${pack.words} known` : `, ${packKnown} of ${pack.words} known`}`
+                : null,
               `ENDED - ${ending(results)}`,
               standing ? `RANK - ${standing.rank.name}` : null,
             ].filter(Boolean).join('; ')}]
@@ -167,6 +178,18 @@ function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderbo
               {isReview && <> this time</>}
               {answered > 0 && !isPractice && <> ({accuracy}%)</>}
             </li>
+            {pack && packKnown !== undefined && (
+              packComplete ? (
+                <li>
+                  : one who knows all <strong>{pack.words}</strong> words of <strong>{pack.headword}</strong>:
+                  the theme is complete
+                </li>
+              ) : (
+                <li>
+                  : one who knows <strong>{packKnown}</strong> of the {pack.words} words of <strong>{pack.headword}</strong>
+                </li>
+              )
+            )}
             {results.bestStreak !== undefined && results.bestStreak > 1 && !isPractice && (
               <li>: one whose longest streak was <strong>{results.bestStreak}</strong> in a row</li>
             )}
@@ -185,6 +208,14 @@ function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderbo
               </li>
             )}
           </ol>
+
+          {pack && packKnown !== undefined && (
+            <span className="entry-note">
+              {packComplete
+                ? 'Every word of the theme is known. It can still be played, as a refresher; a word missed later goes back to not known.'
+                : 'A word is known when your last answer to it was right. The next run brings the words you have not met first.'}
+            </span>
+          )}
 
           {isReview && (
             <span className="entry-note">
