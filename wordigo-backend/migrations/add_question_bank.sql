@@ -32,9 +32,9 @@ CREATE TABLE IF NOT EXISTS wordigo_questions (
     -- a word) exists today; other formats can share the table.
     question_type VARCHAR(20) NOT NULL DEFAULT 'definition',
 
-    -- Which pool of questions this belongs to. 'general' is ordinary
-    -- vocabulary and is what every game uses. Others ('people', 'places') are
-    -- optional extras a player has to opt into.
+    -- How the question was built: 'general' is ordinary vocabulary, 'people'
+    -- and 'places' are proper names. Games draw on all of them; a player's
+    -- Word Categories (by lexdomainid) decide what appears.
     collection VARCHAR(20) NOT NULL DEFAULT 'general',
 
     -- The sense being asked about (an option's senseid)

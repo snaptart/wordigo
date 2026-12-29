@@ -25,10 +25,9 @@ import { loadLexicon } from '../src/questionBank/loadLexicon';
 import { generateQuestionBank, BankQuestion, BankOption, QUESTION_TYPE_DEFINITION } from '../src/questionBank/generator';
 import { createRng } from '../src/questionBank/distractors';
 import { drawFromPool } from '../src/questionBank/draw';
-import { Collection, DEFAULT_COLLECTION, OPTIONAL_COLLECTIONS, CURATION_RULES_VERSION } from '../src/questionBank/curation';
+import { Collection, ALL_COLLECTIONS, CURATION_RULES_VERSION } from '../src/questionBank/curation';
 
 const INSERT_BATCH_SIZE = 1000;
-const ALL_COLLECTIONS: Collection[] = [DEFAULT_COLLECTION, ...OPTIONAL_COLLECTIONS];
 
 interface Args {
   write: boolean;

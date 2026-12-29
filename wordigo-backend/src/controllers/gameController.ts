@@ -20,7 +20,6 @@ import {
   GameCaller,
   CompleteReason
 } from '../services/gameService';
-import { sanitizeExtraCollections } from '../services/questionBankService';
 
 const COMPLETE_REASONS: CompleteReason[] = ['completed', 'timeout', 'strikes', 'quit'];
 
@@ -166,8 +165,6 @@ export async function start(req: Request, res: Response) {
       userId: caller.userId,
       sessionId: caller.sessionId,
       timerEnabled,
-      // Optional extras the player switched on; unknown names are dropped
-      extraCollections: sanitizeExtraCollections(req.body.collections),
     });
 
     res.json({
@@ -327,7 +324,6 @@ export async function getNextBatch(req: Request, res: Response) {
       {
         gameId,
         batchSize,
-        extraCollections: sanitizeExtraCollections(req.body.collections),
       },
       getCaller(req)
     );

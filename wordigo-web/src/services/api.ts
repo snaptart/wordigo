@@ -109,20 +109,12 @@ export const getDifficultyPresets = async (): Promise<DifficultyPreset[]> => {
   return response.data.data;
 };
 
-/**
- * Start a game. The server attributes it to the logged-in user, if any.
- * `collections` are the optional question sets to mix in ('people', 'places').
- */
-export const startGame = async (
-  difficulty: string,
-  timerEnabled: boolean = true,
-  collections: string[] = []
-): Promise<StartGameResponse> => {
+/** Start a game. The server attributes it to the logged-in user, if any. */
+export const startGame = async (difficulty: string, timerEnabled: boolean = true): Promise<StartGameResponse> => {
   const response = await api.post('/game/start', {
     difficulty,
     sessionId: getSessionId(),
     timerEnabled,
-    collections,
   });
   return response.data.data;
 };
@@ -219,7 +211,6 @@ export const completeGameOnExit = (gameId: number): void => {
 export const fetchNextBatch = async (data: {
   gameId: number;
   batchSize?: number;
-  collections?: string[];
 }): Promise<FetchNextBatchResponse> => {
   const response = await api.post('/game/fetch-next-batch', data);
   return response.data.data;

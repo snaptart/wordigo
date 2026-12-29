@@ -420,8 +420,7 @@ async function generateWords(
   count: number,
   userId: number | null,
   presetBand: number | null,
-  excludeSenseIds: Iterable<number> = [],
-  extraCollections: string[] = []
+  excludeSenseIds: Iterable<number> = []
 ): Promise<PlayableWord[]> {
   // Logged-in players get their saved preferences; resolve them once for the whole batch
   const selection = userId ? await resolveWordSelection({ userId }) : null;
@@ -433,9 +432,8 @@ async function generateWords(
     band: selection?.difficultyBand ?? presetBand ?? DEFAULT_BAND,
     count,
     excludeSenseIds: Array.from(used),
-    // Names of people and places, only if the player asked for them. They
-    // exist only in the bank; live generation is always ordinary vocabulary.
-    extraCollections,
+    // The player's Word Categories. Names of people and places follow them
+    // like any other word (they exist only in the bank, not in live generation).
     lexdomainIds: selection?.categoryDomainIds,
     maxWordLength: selection && selection.wordLengthFilter !== 'all'
       ? WORD_LENGTH_THRESHOLDS[selection.wordLengthFilter].max
@@ -527,8 +525,6 @@ interface StartGameParams {
   userId?: number;
   sessionId: string;
   timerEnabled?: boolean;
-  /** Optional question collections the player switched on ('people', 'places') */
-  extraCollections?: string[];
 }
 
 interface StartGameResult {
@@ -589,7 +585,7 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
       },
     }),
     // Don't let a word failure reject before the game row exists; handle it below
-    generateWords(preset.wordCount, userId, preset.difficultyBand, [], params.extraCollections).catch((error: unknown) => error as Error),
+    generateWords(preset.wordCount, userId, preset.difficultyBand).catch((error: unknown) => error as Error),
   ]);
 
   if (words instanceof Error) {
@@ -1171,8 +1167,6 @@ export async function getDifficultyPresets() {
 interface FetchNextBatchParams {
   gameId: number;
   batchSize?: number;
-  /** Optional question collections the player switched on ('people', 'places') */
-  extraCollections?: string[];
 }
 
 interface FetchNextBatchResult {
@@ -1225,8 +1219,7 @@ export async function fetchNextBatch(
     batchSize,
     game.userID,
     preset.difficultyBand,
-    usedHistory.map(h => h.senseid),
-    params.extraCollections
+    usedHistory.map(h => h.senseid)
   );
 
   const issuedWords = await issueWords(game, words);

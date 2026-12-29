@@ -10,7 +10,6 @@ import {
   winnowWord,
   divulgeWord,
 } from '../services/api';
-import { getExtraCollections } from '../services/collections';
 import type { PreloadedWord, OptionDetail } from '../types/index';
 
 export type GameMode = 'endless' | 'sprint' | 'categories' | 'daily' | null;
@@ -64,9 +63,6 @@ export function useGameEngine(): UseGameEngineResult {
   const [optionDetails, setOptionDetails] = useState<OptionDetail[] | null>(null);
   const hintInFlight = useRef(false);
 
-  // Optional question sets, fixed for the length of a game
-  const collections = useRef<string[]>([]);
-
   /** Clear everything that belongs to the word on screen. */
   const resetWordState = useCallback(() => {
     setSelectedDefinition(null);
@@ -101,10 +97,8 @@ export function useGameEngine(): UseGameEngineResult {
         }
       }
 
-      collections.current = getExtraCollections();
-
       // The server works out who is playing from the login token
-      const gameData = await startGameAPI(selectedDifficulty, useTimer, collections.current);
+      const gameData = await startGameAPI(selectedDifficulty, useTimer);
 
       // Create appropriate game engine based on mode
       let gameEngine: GameEngine;
@@ -217,7 +211,6 @@ export function useGameEngine(): UseGameEngineResult {
         const batchData = await fetchNextBatch({
           gameId: engine.id,
           batchSize: 20,
-          collections: collections.current,
         });
 
         engine.addWords(batchData.words);
