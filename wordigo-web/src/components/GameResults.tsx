@@ -1,5 +1,7 @@
-import type { CompleteGameResponse } from '../types';
+import type { CompleteGameResponse, MissedWord } from '../types';
 import ShareResult from './ShareResult';
+import { useAuth } from '../hooks/useAuth';
+import { useStanding } from '../hooks/useRanks';
 import { QUESTION_TYPE_WORD, QUESTION_TYPE_NOT_MEANING, QUESTION_TYPE_ANTONYM } from '../game/questionTypes';
 import './GameResults.css';
 
@@ -7,166 +9,212 @@ interface GameResultsProps {
   results: CompleteGameResponse;
   /** Which kind of game it was */
   mode?: string;
-  /** Start another run in the same mode. Not given for the daily challenge: one go a day. */
+  /** Start another run in the same mode. Not given where there is no second go (the daily challenge, placement). */
   onPlayAgain?: () => void;
   /** The player is about to ask for another run: a chance to start fetching it */
   onPlayAgainIntent?: () => void;
   /** For the daily challenge: go to the day's leaderboard */
   onLeaderboard?: () => void;
+  /** For placement: go on to the first run */
+  onContinue?: () => void;
   /** Go back to the start screen */
   onDone: () => void;
 }
 
-const TITLES: Record<CompleteGameResponse['reason'], string> = {
-  strikes: 'Game Over',
-  timeout: "Time's Up",
-  quit: 'Run Saved',
-  completed: 'Game Complete!',
-};
+const format = (value: number) => value.toLocaleString('en-US');
 
-/** What the page is called, by how the game ended. The daily challenge ends on time or on its last word. */
-function titleOf(results: CompleteGameResponse, mode?: string): string {
-  if (mode === 'daily' && results.reason !== 'strikes') return "Today's Challenge";
-  return TITLES[results.reason] ?? TITLES.completed;
+const LEVEL_NAMES = ['', 'easy', 'less easy', 'medium', 'hard', 'hardest'];
+
+/** What kind of game it was, as it reads in a sentence: "an endless run", "a sprint". */
+function gameName(mode?: string): string {
+  switch (mode) {
+    case 'sprint': return 'a sprint';
+    case 'daily': return "today's challenge";
+    case 'pack': return 'a themed run';
+    case 'placement': return 'placement';
+    default: return 'an endless run';
+  }
 }
 
-function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderboard, onDone }: GameResultsProps) {
+/** How it ended, for the bracketed note. */
+function ending(results: CompleteGameResponse): string {
+  switch (results.reason) {
+    case 'strikes': return 'three strikes';
+    case 'timeout': return 'out of time';
+    case 'quit': return 'ended by the player';
+    default: return 'every word answered';
+  }
+}
+
+function ordinal(place: number): string {
+  const tens = place % 100;
+  if (tens >= 11 && tens <= 13) return `${place}th`;
+  return `${place}${['th', 'st', 'nd', 'rd'][place % 10] ?? 'th'}`;
+}
+
+/** What went wrong with a missed word, by the kind of question it was. */
+function MissedNote({ missed }: { missed: MissedWord }) {
+  if (missed.questionType === QUESTION_TYPE_ANTONYM) {
+    return (
+      <span className="entry-note">
+        its opposite is <strong>{missed.answerWord}</strong>
+        {missed.chosenWord && <>; you chose <strong>{missed.chosenWord}</strong></>}
+      </span>
+    );
+  }
+
+  if (missed.questionType === QUESTION_TYPE_NOT_MEANING) {
+    return (
+      <span className="entry-note">
+        not one of its meanings: “{missed.answerDefinition}”, which is <strong>{missed.answerWord}</strong>
+        {missed.chosenDefinition && <>; you chose “{missed.chosenDefinition}”, which it does mean</>}
+      </span>
+    );
+  }
+
+  if (missed.questionType === QUESTION_TYPE_WORD) {
+    return missed.chosenWord ? (
+      <span className="entry-note">
+        you chose <strong>{missed.chosenWord}</strong>
+        {missed.chosenDefinition && <>, which is “{missed.chosenDefinition}”</>}
+      </span>
+    ) : null;
+  }
+
+  return missed.chosenDefinition ? (
+    <span className="entry-note">
+      you chose “{missed.chosenDefinition}”
+      {missed.chosenWord && <>, which is <strong>{missed.chosenWord}</strong></>}
+    </span>
+  ) : null;
+}
+
+/**
+ * The results of a game, written as a dictionary entry about the player: the
+ * headword is their name, their rank stands where the pronunciation would,
+ * and what they did in the game is set out as numbered senses.
+ */
+function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderboard, onContinue, onDone }: GameResultsProps) {
+  const { user } = useAuth();
+  const standing = useStanding(results.totalPointsAllTime);
+
   // Accuracy is out of the words the player actually answered, not the words
   // that happened to be loaded for the game
   const answered = results.wordsCompleted;
-  const accuracy = answered > 0
-    ? Math.round((results.correctWords / answered) * 100)
-    : 0;
+  const accuracy = answered > 0 ? Math.round((results.correctWords / answered) * 100) : 0;
   const missedWords = results.missedWords ?? [];
+  const isPlacement = mode === 'placement';
+  const level = results.placement?.band;
 
   return (
-    <div className="game-results">
-      <div className="results-container">
-        <h1 className="results-title">{titleOf(results, mode)}</h1>
+    <div className="page results-page">
+      <main className="page-main">
+        <section className="entry" aria-labelledby="results-entry">
+          <h1 className="entry-head" id="results-entry">
+            <span className="entry-word">{user?.username ?? 'you'}</span>
+            {standing && <span className="entry-ipa">{standing.rank.syllables}</span>}
+            <span className="entry-pos">{standing ? standing.rank.pos : 'noun'}</span>
+          </h1>
+          <span className="entry-meta">
+            [{[
+              `GAME - ${gameName(mode)}`,
+              `ENDED - ${ending(results)}`,
+              standing ? `RANK - ${standing.rank.name}` : null,
+            ].filter(Boolean).join('; ')}]
+          </span>
 
-        <div className="final-score">
-          <div className="score-label">Final Score</div>
-          <div className="score-value">{results.finalScore}</div>
-        </div>
+          <ol className="results-senses">
+            {isPlacement ? (
+              <li>
+                : one whose games will start at{' '}
+                {level
+                  ? <><strong>level {level}</strong> of 5 ({LEVEL_NAMES[level]})</>
+                  : <>the usual level, placement having been cut short</>}
+              </li>
+            ) : (
+              <li>
+                : one who scored <strong className="results-score">{format(results.finalScore)}</strong>{' '}
+                {results.finalScore === 1 ? 'point' : 'points'} in {gameName(mode)}
+              </li>
+            )}
+            <li>
+              : one who knew <strong>{results.correctWords}</strong> of {answered} {answered === 1 ? 'word' : 'words'}
+              {answered > 0 && !isPlacement && <> ({accuracy}%)</>}
+            </li>
+            {results.bestStreak !== undefined && results.bestStreak > 1 && !isPlacement && (
+              <li>: one whose longest streak was <strong>{results.bestStreak}</strong> in a row</li>
+            )}
+            {results.daily?.rank !== undefined && (
+              <li>: the player placed <strong>{ordinal(results.daily.rank)}</strong> on today's leaderboard</li>
+            )}
+            {results.totalPointsAllTime !== undefined && !isPlacement && (
+              <li>
+                : the holder of <strong>{format(results.totalPointsAllTime)}</strong> points in all
+                {standing && (
+                  <>
+                    ; {/^[aeiou]/.test(standing.rank.name) ? 'an' : 'a'} <strong>{standing.rank.name}</strong> ({standing.rank.gloss})
+                    {standing.next && <>, {format(standing.next.pointsToGo)} short of {standing.next.rank.name}</>}
+                  </>
+                )}
+              </li>
+            )}
+          </ol>
 
-        <div className="results-breakdown">
-          <div className="breakdown-item">
-            <div className="breakdown-label">Words Correct</div>
-            <div className="breakdown-value">
-              {results.correctWords} / {answered}
-            </div>
-          </div>
-
-          <div className="breakdown-divider"></div>
-
-          <div className="breakdown-item">
-            <div className="breakdown-label">Accuracy</div>
-            <div className="breakdown-value">{accuracy}%</div>
-          </div>
-
-          {results.bestStreak !== undefined && results.bestStreak > 1 && (
-            <>
-              <div className="breakdown-divider"></div>
-
-              <div className="breakdown-item">
-                <div className="breakdown-label">Best Streak</div>
-                <div className="breakdown-value">{results.bestStreak} in a row</div>
-              </div>
-            </>
+          {isPlacement && level && (
+            <span className="entry-note">
+              From here the game follows how you are doing: a good run of answers moves you up a level, a bad one down.
+            </span>
           )}
-
-          {results.daily?.rank !== undefined && (
-            <>
-              <div className="breakdown-divider"></div>
-
-              <div className="breakdown-item">
-                <div className="breakdown-label">Place Today</div>
-                <div className="breakdown-value">{results.daily.rank}</div>
-              </div>
-            </>
-          )}
-
-          {results.totalPointsAllTime !== undefined && (
-            <>
-              <div className="breakdown-divider"></div>
-
-              <div className="breakdown-item">
-                <div className="breakdown-label">All-Time Score</div>
-                <div className="breakdown-value">{results.totalPointsAllTime}</div>
-              </div>
-            </>
-          )}
-        </div>
+        </section>
 
         {results.daily && (
-          <section className="results-share" aria-label="Share your result">
+          <section className="entry" aria-label="Share your result">
             <ShareResult text={results.daily.shareText} />
           </section>
         )}
 
         {missedWords.length > 0 && (
-          <section className="missed-words" aria-labelledby="missed-words-title">
-            <h2 className="missed-words-title" id="missed-words-title">
-              {missedWords.length === 1 ? 'the word you missed' : 'the words you missed'}
+          <section className="entry" aria-labelledby="missed-words-title">
+            <h2 className="entry-head" id="missed-words-title">
+              <span className="entry-word entry-word-sub">{missedWords.length === 1 ? 'the word you missed' : 'the words you missed'}</span>
             </h2>
 
-            <ul className="missed-words-list">
+            <ul className="results-missed">
               {missedWords.map((missed, index) => (
-                <li className="missed-word" key={`${missed.word}-${index}`}>
-                  <span className="missed-headword">{missed.word}</span>
-                  {missed.posName && <span className="missed-pos">{missed.posName}</span>}
-                  <span className="missed-definition">: {missed.definition}</span>
-                  {missed.questionType === QUESTION_TYPE_ANTONYM ? (
-                    <span className="missed-chosen">
-                      its opposite is <strong>{missed.answerWord}</strong>
-                      {missed.chosenWord && <>; you chose <strong>{missed.chosenWord}</strong></>}
-                    </span>
-                  ) : missed.questionType === QUESTION_TYPE_NOT_MEANING ? (
-                    <span className="missed-chosen">
-                      not one of its meanings: “{missed.answerDefinition}”, which is <strong>{missed.answerWord}</strong>
-                      {missed.chosenDefinition && <>; you chose “{missed.chosenDefinition}”, which it does mean</>}
-                    </span>
-                  ) : missed.questionType === QUESTION_TYPE_WORD ? (
-                    missed.chosenWord && (
-                      <span className="missed-chosen">
-                        you chose <strong>{missed.chosenWord}</strong>
-                        {missed.chosenDefinition && <>, which is “{missed.chosenDefinition}”</>}
-                      </span>
-                    )
-                  ) : missed.chosenDefinition && (
-                    <span className="missed-chosen">
-                      you chose “{missed.chosenDefinition}”
-                      {missed.chosenWord && <>, which is <strong>{missed.chosenWord}</strong></>}
-                    </span>
-                  )}
+                <li className="results-missed-word" key={`${missed.word}-${index}`}>
+                  <span className="entry-word entry-word-sub">{missed.word}</span>
+                  {missed.posName && <span className="entry-pos">{missed.posName}</span>}
+                  <span className="entry-def">: {missed.definition}</span>
+                  <MissedNote missed={missed} />
                 </li>
               ))}
             </ul>
           </section>
         )}
 
-        {onPlayAgain && (
-          <button
-            className="play-again-button"
-            onClick={onPlayAgain}
-            onPointerEnter={onPlayAgainIntent}
-            onPointerDown={onPlayAgainIntent}
-            onFocus={onPlayAgainIntent}
-          >
-            Play Again
-          </button>
-        )}
-
-        {onLeaderboard && (
-          <button className="play-again-button" onClick={onLeaderboard}>
-            Today's Leaderboard
-          </button>
-        )}
-
-        <button className="text-button results-done" onClick={onDone}>
-          back to the start
-        </button>
-      </div>
+        <section className="entry">
+          <div className="button-row">
+            {onContinue && (
+              <button className="text-button is-primary" onClick={onContinue}>start playing →</button>
+            )}
+            {onPlayAgain && (
+              <button
+                className="text-button is-primary"
+                onClick={onPlayAgain}
+                onPointerEnter={onPlayAgainIntent}
+                onPointerDown={onPlayAgainIntent}
+                onFocus={onPlayAgainIntent}
+              >
+                play again →
+              </button>
+            )}
+            {onLeaderboard && (
+              <button className="text-button is-primary" onClick={onLeaderboard}>today's leaderboard →</button>
+            )}
+            <button className="text-button" onClick={onDone}>back to the start</button>
+          </div>
+        </section>
+      </main>
     </div>
   );
 }

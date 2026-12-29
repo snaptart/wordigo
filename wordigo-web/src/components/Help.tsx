@@ -79,6 +79,42 @@ const Help: React.FC = () => {
 
         <section className="entry">
           <h2 className="entry-head">
+            <span className="entry-word">risk</span>
+            <span className="entry-ipa">/ˈrɪsk/</span>
+            <span className="entry-pos">noun</span>
+          </h2>
+          <span className="entry-def">: a harder word, offered now and then in an endless run for triple points</span>
+          <div className="prose">
+            <p>
+              You are told its level before you see it. Take it and it is a word like any other, worth
+              three times as much, with a strike if you miss. Pass and it is gone, at no cost.
+            </p>
+          </div>
+        </section>
+
+        <section className="entry">
+          <h2 className="entry-head">
+            <span className="entry-word">lex·i·con</span>
+            <span className="entry-ipa">/ˈlɛksɪˌkɑn/</span>
+            <span className="entry-pos">noun</span>
+          </h2>
+          <span className="entry-def">: every word you have met, and whether you knew it</span>
+          <div className="prose">
+            <p>
+              It is in the menu. With an account it is kept with the account; as a guest it is kept on
+              your device. Once you have answered thirty words it also gives a rough estimate of how
+              many of the game's words you know.
+            </p>
+            <p>
+              A new player is offered <strong>placement</strong> first: five words, one from each level,
+              to find where to start. And your all-time points earn a <strong>rank</strong>, from
+              neophyte upward, shown on your profile and with your results.
+            </p>
+          </div>
+        </section>
+
+        <section className="entry">
+          <h2 className="entry-head">
             <span className="entry-word">score</span>
             <span className="entry-ipa">/ˈskɔɹ/</span>
             <span className="entry-pos">noun</span>
@@ -170,6 +206,7 @@ const Help: React.FC = () => {
               <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> pick a definition.{' '}
               <kbd>Enter</kbd> or <kbd>Space</kbd> goes to the next word (in a timed game, without waiting).{' '}
               <kbd>W</kbd> winnows, <kbd>D</kbd> divulges, and <kbd>Esc</kbd> ends the run.
+              When a risk word is offered, <kbd>T</kbd> takes it and <kbd>P</kbd> passes.
             </p>
           </div>
         </section>

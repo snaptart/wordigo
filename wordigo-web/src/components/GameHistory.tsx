@@ -41,6 +41,8 @@ function formatDuration(timeLimit: number, timeRemaining: number): string {
 /** What kind of game it was: "medium" for an endless run, "sprint, medium", "daily challenge". */
 function describeGame(game: GameHistoryEntry): string {
   if (game.mode === 'daily') return 'daily challenge';
+  if (game.mode === 'placement') return 'placement';
+  if (game.mode === 'pack') return 'themed run';
   const difficulty = DIFFICULTY_NAMES[game.difficulty] ?? game.difficulty.replace('_', ' ');
   return game.mode === 'sprint' ? `sprint, ${difficulty}` : difficulty;
 }
@@ -48,6 +50,8 @@ function describeGame(game: GameHistoryEntry): string {
 /** What to call it in a sentence. */
 function nounFor(game: GameHistoryEntry): string {
   if (game.mode === 'daily') return 'daily challenge';
+  if (game.mode === 'placement') return 'placement';
+  if (game.mode === 'pack') return 'themed run';
   return game.mode === 'sprint' ? 'sprint' : 'run';
 }
 

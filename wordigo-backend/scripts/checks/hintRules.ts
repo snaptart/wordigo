@@ -48,7 +48,17 @@ run(async () => {
   const pointsBefore = user.total_points_all_time;
 
   const me = { userId: user.id, sessionId: 'session_hint_check' };
-  const game = await startGame({ difficulty: 'medium', userId: user.id, sessionId: me.sessionId, timerEnabled: false });
+  // These checks walk through a game word by word, so they want one without a risk word in it
+  const startWithoutRisk = async (difficulty: string) => {
+    let started = await startGame({ difficulty, userId: user.id, sessionId: me.sessionId, timerEnabled: false });
+    for (let attempt = 0; attempt < 12 && started.words.some(word => word.risk); attempt++) {
+      await completeGame({ gameId: started.gameId, reason: 'quit' }, me);
+      started = await startGame({ difficulty, userId: user.id, sessionId: me.sessionId, timerEnabled: false });
+    }
+    return started;
+  };
+
+  const game = await startWithoutRisk('medium');
   const { gameId, words } = game;
   const hintsLeft = async () => (await prisma.wordigo_games.findUniqueOrThrow({ where: { id: gameId } })).hints_remaining;
 
@@ -143,7 +153,7 @@ run(async () => {
     create: { user_id: user.id, adaptive_difficulty_data: { currentBand: 2, performanceHistory: [], adjustmentTimestamp: new Date() } },
   });
 
-  const adaptive = await startGame({ difficulty: 'adaptive', userId: user.id, sessionId: me.sessionId, timerEnabled: false });
+  const adaptive = await startWithoutRisk('adaptive');
   const adaptiveWords = adaptive.words;
   const adaptiveBands = (await Promise.all(adaptiveWords.map(w => questionRecord(w.historyId)))).map(q => q.band);
   check("an adaptive game starts at the account's band, with words from it", adaptive.adaptive === true && adaptive.band === 2 && adaptiveBands.every(band => band === 2), { band: adaptive.band, adaptiveBands });
@@ -166,7 +176,8 @@ run(async () => {
 
   const batch = await fetchNextBatch({ gameId: adaptive.gameId, batchSize: 5 }, me);
   const batchBands = (await Promise.all(batch.words.map(w => questionRecord(w.historyId)))).map(q => q.band);
-  check('the next words fetched are at the new band', batchBands.length === 5 && batchBands.every(band => band === 3), batchBands);
+  // (A risk word, if the batch has one, is from the band above)
+  check('the next words fetched are at the new band', batchBands.length === 5 && batch.words.every((word, i) => batchBands[i] === (word.risk ? 4 : 3)), batchBands);
 
   const sixth = await play(5, true);
   check('the answer after a move starts a new window: no second move', sixth.band === 3 && sixth.bandChanged === false, { band: sixth.band, changed: sixth.bandChanged });

@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import PageHeader from './PageHeader';
-import { updateProfile, changePassword, errorMessage } from '../services/api';
+import { updateProfile, changePassword, getCurrentUser, errorMessage } from '../services/api';
+import { useStanding } from '../hooks/useRanks';
 import { useAuth } from '../hooks/useAuth';
 
 interface Status {
@@ -27,6 +28,22 @@ const Profile: React.FC = () => {
   const [accountStatus, setAccountStatus] = useState<Status | null>(null);
   const [passwordStatus, setPasswordStatus] = useState<Status | null>(null);
   const [showPasswordChange, setShowPasswordChange] = useState(false);
+
+  // The all-time points as they stand now (the copy kept at log-in may be old), and the rank they earn
+  const [points, setPoints] = useState<number | undefined>(undefined);
+  const standing = useStanding(points);
+
+  useEffect(() => {
+    let cancelled = false;
+    getCurrentUser()
+      .then(current => {
+        if (!cancelled) setPoints(current.total_points_all_time ?? 0);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   if (!user) {
     return null;
@@ -113,6 +130,12 @@ const Profile: React.FC = () => {
             [MEMBER SINCE - {formatDate(user.createdAt)}{user.emailVerified ? '; EMAIL - verified' : ''}]
           </span>
           <span className="entry-def">: the name you play under. It cannot be changed.</span>
+          {standing && points !== undefined && (
+            <span className="entry-note">
+              Rank: <strong>{standing.rank.name}</strong> ({standing.rank.gloss}), with {points.toLocaleString('en-US')} points in all.
+              {standing.next && <> {standing.next.pointsToGo.toLocaleString('en-US')} more for <strong>{standing.next.rank.name}</strong>.</>}
+            </span>
+          )}
 
           <form onSubmit={handleSaveProfile}>
             <label className="field">

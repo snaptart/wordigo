@@ -39,6 +39,12 @@ export interface PreloadedWord {
   timer: number;
   /** The word's difficulty band (1-5): what a right answer is scored at */
   band?: number;
+  /**
+   * A risk word: a harder word offered for `multiplier` times the points.
+   * Until it is taken the server sends nothing of the question (no word, no
+   * options); passing on it costs nothing.
+   */
+  risk?: { multiplier: number; taken: boolean };
   /** In a resumed run: positions already ruled out by winnow hints */
   winnowed?: number[];
   /** In a resumed run: the entries were shown before the word was answered */
@@ -103,6 +109,8 @@ export interface ResumableGame {
   endsAt?: string | null;
   /** The server's time as the reply was sent */
   serverNow?: string;
+  /** For a pack: which one */
+  packKey?: string | null;
   words: PreloadedWord[];         // Issued and not yet answered, in order
 }
 
@@ -123,6 +131,8 @@ export interface SubmitWordResponse {
   band?: number;              // The band the game is drawing words from now
   bandChanged?: boolean;      // Adaptive difficulty moved with this answer
   gameResults?: CompleteGameResponse; // Present when this answer ended the game
+  /** For a guest: the word the question was about, to keep in the lexicon on their device */
+  entry?: LexiconEntry;
 }
 
 export interface WinnowResponse {
@@ -154,6 +164,10 @@ export interface CompleteGameResponse {
   totalPointsAllTime?: number;   // Only for logged-in users
   /** For the daily challenge: the result to share, and the player's place (signed-in players) */
   daily?: { date: string; shareText: string; rank?: number };
+  /** For placement seen through to the end: the level it found (1-5) */
+  placement?: { band: number };
+  /** For a pack: which one */
+  packKey?: string;
 }
 
 /** A word the player got wrong, with what it means and what they took it for. */
@@ -174,6 +188,77 @@ export interface MissedWord {
 export interface FetchNextBatchResponse {
   words: PreloadedWord[];
   totalFetched: number;
+}
+
+// The lexicon, the vocabulary estimate, ranks and packs
+
+/** A word as the lexicon lists it. */
+export interface LexiconEntry {
+  senseId: number;
+  word: string;
+  posName?: string;
+  definition: string;
+}
+
+export interface LexiconWord extends LexiconEntry {
+  band: number | null;
+  /** Times the word has come up, and times it was answered right */
+  seen: number;
+  right: number;
+  /** Whether the last answer was right */
+  lastRight: boolean;
+  lastSeen: string;
+}
+
+export interface LexiconPage {
+  words: LexiconWord[];
+  /** Counts over the whole lexicon, whatever the filter */
+  summary: { met: number; known: number; missed: number };
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}
+
+/** How a player has done at one difficulty band. */
+export interface BandRecord {
+  band: number;
+  answered: number;
+  right: number;
+}
+
+/** Roughly how many of the game's words a player knows. */
+export interface VocabularyReport {
+  /** False until enough words have been answered to say anything */
+  ready: boolean;
+  answered: number;
+  answersNeeded: number;
+  /** About how many of the game's words the player knows, rounded */
+  estimate: number;
+  /** How many words the game has */
+  outOf: number;
+  shareText?: string;
+}
+
+/** A rank on the ladder: a word for someone who deals in words. */
+export interface Rank {
+  name: string;
+  syllables: string;
+  pos: string;
+  gloss: string;
+  /** All-time points needed to hold it */
+  from: number;
+}
+
+/** A pack or themed run: a game with a word list of its own. */
+export interface PackSummary {
+  key: string;
+  kind: 'theme' | 'list';
+  headword: string;
+  pos: string;
+  definition: string;
+  words: number;
+  runLength: number;
+  source?: string;
+  licence?: string;
+  premium: boolean;
 }
 
 // The daily challenge

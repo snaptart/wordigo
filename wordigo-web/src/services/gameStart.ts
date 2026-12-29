@@ -28,6 +28,8 @@ export interface GameOptions {
   difficulty?: string;
   /** How long a sprint lasts, in seconds */
   durationSeconds?: number;
+  /** Which pack, for a pack run */
+  packKey?: string;
 }
 
 /** A game ready to be played, whether it was just started or is being carried on. */
@@ -80,13 +82,21 @@ export async function openGame(mode: string, userId?: number, options: GameOptio
   // The player's settings: an account's from the server, a guest's from this
   // device. Loaded alongside the check for an open run; they also decide the
   // sounds, so they are loaded even when a run is being carried on.
-  const [open, settings] = await Promise.all([
+  const [found, settings] = await Promise.all([
     getCurrentGame(mode).catch(() => null),
     loadSettings(userId).catch(() => DEFAULT_SETTINGS),
   ]);
 
+  // A run through another pack is not the one being asked for: a new one is
+  // started, and the server closes the old one
+  const open = found && mode === 'pack' && options.packKey && found.packKey !== options.packKey ? null : found;
+
   if (open) {
     let words = open.words;
+    if (words.length === 0 && mode !== 'endless' && mode !== 'sprint') {
+      // A game with a fixed list has nothing more to fetch
+      throw new Error('That game has no words left');
+    }
     if (words.length === 0) {
       // Every word sent so far was answered: fetch the next ones first
       words = (await fetchNextBatch({ gameId: open.gameId, batchSize: BATCH_SIZE })).words;
@@ -111,9 +121,15 @@ export async function openGame(mode: string, userId?: number, options: GameOptio
   // Word Categories and word length are already on the server; a guest's are
   // sent along from the device. The daily challenge takes none of it: it is
   // the same game for everyone.
-  const started = mode === 'daily'
-    ? await startGame('daily')
-    : await startGame(mode, {
+  if (mode === 'pack' && !options.packKey) {
+    throw new Error('No pack was chosen');
+  }
+
+  const started = mode === 'daily' || mode === 'placement'
+    ? await startGame(mode)
+    : mode === 'pack'
+      ? await startGame('pack', { packKey: options.packKey })
+      : await startGame(mode, {
         difficulty: options.difficulty ?? settings.defaultDifficulty,
         durationSeconds: options.durationSeconds,
         ...(userId

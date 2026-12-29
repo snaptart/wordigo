@@ -11,6 +11,8 @@ interface StrikeCounterProps {
   divulgeDisabled?: boolean;
   onWinnow?: () => void;
   winnowDisabled?: boolean;
+  /** Placement has no strikes: its dots are left out */
+  showStrikes?: boolean;
 }
 
 export default function StrikeCounter({
@@ -23,6 +25,7 @@ export default function StrikeCounter({
   divulgeDisabled,
   onWinnow,
   winnowDisabled,
+  showStrikes = true,
 }: StrikeCounterProps) {
   return (
     <div className="strike-counter">
@@ -67,14 +70,16 @@ export default function StrikeCounter({
           </div>
         )}
         {/* Strike dots (red) */}
-        <div className="strike-dots" role="img" aria-label={`${strikes} of 3 strikes`}>
-          {[0, 1, 2].map((index) => (
-            <div
-              key={index}
-              className={`strike-dot ${index < strikes ? 'active' : ''}`}
-            />
-          ))}
-        </div>
+        {showStrikes && (
+          <div className="strike-dots" role="img" aria-label={`${strikes} of 3 strikes`}>
+            {[0, 1, 2].map((index) => (
+              <div
+                key={index}
+                className={`strike-dot ${index < strikes ? 'active' : ''}`}
+              />
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

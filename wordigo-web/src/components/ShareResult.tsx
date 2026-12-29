@@ -2,15 +2,18 @@ import { useState } from 'react';
 import './Daily.css';
 
 interface ShareResultProps {
-  /** The text to share: the score and a row of squares, with none of the day's words in it */
+  /** The text to share */
   text: string;
+  /** A line under the buttons saying what is, and is not, in the text */
+  note?: string;
 }
 
 /**
- * A daily result to pass on. It shows how the game went (a square per answer)
- * without naming a word, so it spoils nothing for someone yet to play.
+ * Something of the player's to pass on: a daily result (the score and a
+ * square per answer, with none of the day's words in it), or their estimated
+ * vocabulary. Copies it, or hands it to the device's share sheet.
  */
-export default function ShareResult({ text }: ShareResultProps) {
+export default function ShareResult({ text, note = 'It names none of the words, so it spoils nothing.' }: ShareResultProps) {
   const [copied, setCopied] = useState<'no' | 'yes' | 'failed'>('no');
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
@@ -35,10 +38,10 @@ export default function ShareResult({ text }: ShareResultProps) {
 
   return (
     <div className="share-result">
-      <pre className="share-text" aria-label="Your result, ready to share">{text}</pre>
+      <pre className="share-text" aria-label="Ready to share">{text}</pre>
       <div className="button-row">
         <button className="text-button is-primary" onClick={() => void copy()}>
-          {copied === 'yes' ? 'copied ✓' : 'copy result'}
+          {copied === 'yes' ? 'copied ✓' : 'copy'}
         </button>
         {canShare && (
           <button className="text-button" onClick={() => void share()}>share…</button>
@@ -47,7 +50,7 @@ export default function ShareResult({ text }: ShareResultProps) {
       <span className="entry-note" role="status" aria-live="polite">
         {copied === 'failed'
           ? "Couldn't copy it for you: select the text above and copy it by hand."
-          : 'It names none of the words, so it spoils nothing.'}
+          : note}
       </span>
     </div>
   );

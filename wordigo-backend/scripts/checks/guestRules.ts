@@ -48,7 +48,14 @@ run(async () => {
     post('/game/submit-word', { gameId, historyId, selectedIndex }, as);
 
   section('Start');
-  const start = await post('/game/start', { difficulty: 'medium', sessionId: session, timerEnabled: false }, session);
+  // The checks below walk through a game word by word, so they want one without a
+  // risk word in it (an endless run offers one in about half its batches;
+  // check:extras covers those)
+  let start = await post('/game/start', { difficulty: 'medium', sessionId: session, timerEnabled: false }, session);
+  for (let attempt = 0; attempt < 12 && start.data?.words?.some((w: any) => w.risk); attempt++) {
+    await post('/game/complete', { gameId: start.data.gameId, reason: 'quit' }, session);
+    start = await post('/game/start', { difficulty: 'medium', sessionId: session, timerEnabled: false }, session);
+  }
   check('game starts', start.status === 200, start.error);
   const { gameId, words } = start.data;
   check('ten words', words.length === 10, words.length);
@@ -202,7 +209,7 @@ run(async () => {
   section('Other difficulties');
   const hard = await post('/game/start', { difficulty: 'hardest', sessionId: side, timerEnabled: false }, side);
   const hardBands = (await Promise.all(hard.data.words.map((w: any) => questionRecord(w.historyId)))).map(q => q.band);
-  check('hardest is band 5 words', hard.status === 200 && hard.data.band === 5 && hardBands.every(band => band === 5), hardBands);
+  check('hardest is band 5 words, with no risk word (nothing is harder)', hard.status === 200 && hard.data.band === 5 && hardBands.every(band => band === 5) && hard.data.words.every((w: any) => !w.risk), hardBands);
   const hardFirst = hard.data.words[0];
   r = await answer(hard.data.gameId, hardFirst.historyId, (await questionRecord(hardFirst.historyId)).correctIndex, side);
   check('a band 5 word scores 50: guests are scored like everyone else', r.data.pointsEarned === 50, r.data.pointsEarned);
@@ -252,7 +259,7 @@ run(async () => {
 
   const guestAdaptive = await post('/game/start', { difficulty: 'adaptive', sessionId: side, timerEnabled: false, startBand: 4 }, side);
   const guestAdaptiveBands = (await Promise.all(guestAdaptive.data.words.map((w: any) => questionRecord(w.historyId)))).map(q => q.band);
-  check('a guest can play adaptive, starting at the band their device remembers', guestAdaptive.status === 200 && guestAdaptive.data.adaptive === true && guestAdaptive.data.band === 4 && guestAdaptiveBands.every(band => band === 4), { band: guestAdaptive.data.band, guestAdaptiveBands });
+  check('a guest can play adaptive, starting at the band their device remembers', guestAdaptive.status === 200 && guestAdaptive.data.adaptive === true && guestAdaptive.data.band === 4 && guestAdaptive.data.words.every((w: any, i: number) => guestAdaptiveBands[i] === (w.risk ? 5 : 4)), { band: guestAdaptive.data.band, guestAdaptiveBands });
   const outOfRange = await post('/game/start', { difficulty: 'adaptive', sessionId: side, timerEnabled: false, startBand: 99 }, side);
   check('an out-of-range start band is clamped', outOfRange.data.band === 5, outOfRange.data.band);
   const fixedIgnoresBand = await post('/game/start', { difficulty: 'easy', sessionId: side, timerEnabled: false, startBand: 5 }, side);
@@ -264,7 +271,10 @@ run(async () => {
   section('More words');
   const batch = await post('/game/fetch-next-batch', { gameId, batchSize: 5 }, session);
   const batchLeaks = LEAKY_KEYS.filter(key => batch.text.includes(`"${key}"`));
-  check('next batch has the same answer-free shape', batch.status === 200 && batch.data.words.length === 5 && batchLeaks.length === 0 && batch.data.words.every((w: any) => w.definitions.length === 4 && w.band === 3), { status: batch.status, batchLeaks });
+  check('next batch has the same answer-free shape', batch.status === 200 && batch.data.words.length === 5 && batchLeaks.length === 0 && batch.data.words.every((w: any) => w.risk
+    // A risk word is only an offer: a band above, and nothing of the question
+    ? w.definitions.length === 0 && w.band === 4
+    : w.definitions.length === 4 && w.band === 3), { status: batch.status, batchLeaks });
 
   section('Strike out');
   r = await answer(gameId, w5.historyId, (positions[5] + 2) % 4);

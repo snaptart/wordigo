@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { useMenu } from '../hooks/useMenu';
 import { useAuth } from '../hooks/useAuth';
 import { prepareGame } from '../services/gameStart';
-import { getCurrentGame, getDailyStatus } from '../services/api';
-import type { ResumableGame, DailyStatus } from '../types/index';
+import { getCurrentGame, getDailyStatus, getPacks } from '../services/api';
+import { needsPlacement } from '../services/placement';
+import type { ResumableGame, DailyStatus, PackSummary } from '../types/index';
 import './StartScreen.css';
 
 const StartScreen: React.FC = () => {
@@ -17,6 +18,10 @@ const StartScreen: React.FC = () => {
   // Where the player stands with today's challenge, and whether a sprint is running
   const [daily, setDaily] = useState<DailyStatus | null>(null);
   const [sprintRunning, setSprintRunning] = useState(false);
+  // Themed runs: games with a word list of their own
+  const [packs, setPacks] = useState<PackSummary[]>([]);
+  // A new player is offered five words to find their level first. Null until known.
+  const [placementNeeded, setPlacementNeeded] = useState<boolean | null>(null);
 
   // Asking for it also wakes the server and the database while the player is
   // still reading the screen, so the game itself starts without that wait
@@ -41,15 +46,32 @@ const StartScreen: React.FC = () => {
       })
       .catch(() => undefined);
 
+    getPacks()
+      .then(list => {
+        if (!cancelled) setPacks(list);
+      })
+      .catch(() => undefined); // The start screen works without them
+
+    needsPlacement(userId)
+      .then(needed => {
+        if (!cancelled) setPlacementNeeded(needed);
+      })
+      .catch(() => {
+        if (!cancelled) setPlacementNeeded(false);
+      });
+
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [userId]);
 
   // Start fetching the game as soon as the player shows they are about to
   // pick it: the pointer reaches the card, it gets keyboard focus, or a finger
   // lands on it. By the time the click arrives the words are usually here.
-  const prepareEndless = () => prepareGame('endless', userId);
+  // (Not for a player about to be placed: their first game is not chosen yet.)
+  const prepareEndless = () => {
+    if (placementNeeded === false) prepareGame('endless', userId);
+  };
 
   return (
     <div className="start-screen">
@@ -88,7 +110,7 @@ const StartScreen: React.FC = () => {
         <div className="game-modes">
           <button
             className="game-mode-card"
-            onClick={() => navigate('/play/endless')}
+            onClick={() => navigate(placementNeeded ? '/placement' : '/play/endless')}
             onPointerEnter={prepareEndless}
             onPointerDown={prepareEndless}
             onFocus={prepareEndless}
@@ -118,6 +140,27 @@ const StartScreen: React.FC = () => {
             </div>
           </button>
         </div>
+
+        {packs.length > 0 && (
+          <section className="themed-runs" aria-labelledby="themed-runs-title">
+            <h2 className="themed-runs-title" id="themed-runs-title">themed runs</h2>
+            <p className="themed-runs-note">
+              Twenty words on one theme, as the dictionary groups them, easiest first. Three strikes, as ever.
+            </p>
+            {packs.map(pack => (
+              <button
+                key={pack.key}
+                className="themed-run"
+                onClick={() => navigate('/play/pack', { state: { options: { packKey: pack.key } } })}
+              >
+                <span className="mode-word themed-run-word">{pack.headword}</span>
+                <span className="mode-pos">{pack.pos}</span>
+                <span className="mode-metadata">[{pack.words} WORDS]</span>
+                <span className="mode-definition">: {pack.definition}</span>
+              </button>
+            ))}
+          </section>
+        )}
       </main>
     </div>
   );

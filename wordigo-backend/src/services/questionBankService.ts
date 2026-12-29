@@ -29,9 +29,11 @@ import {
 } from '../questionBank/questionTypes';
 
 export interface BankQuestionRequest {
-  /** Difficulty band 1-5 */
-  band: number;
+  /** Difficulty band 1-5. Any band if not given (a pack asks its words whatever their band). */
+  band?: number;
   count: number;
+  /** Only these words (a pack's list), by the sense each question is about */
+  onlySenseIds?: number[];
   /** Senses already used in this game */
   excludeSenseIds?: number[];
   /** Only words from one of these lexical domains (the player's Word Categories) */
@@ -59,6 +61,8 @@ export interface ServedQuestion {
   wrongWords: Array<ServedOption & { badDefinition: string }>;
   /** The word the question is about, when that is not the right pick itself */
   subject?: ServedOption & { definition: string };
+  /** Set by the game when the word is offered as a risk: what a right answer is multiplied by */
+  risk?: { multiplier: number };
   /** Suggested seconds to answer, from the length of the definition */
   timer: number;
   /** Which of the four positions holds the right answer (0-3) */
@@ -193,7 +197,7 @@ export async function getBankQuestions(request: BankQuestionRequest): Promise<Se
         timer: correct.definition.length < 40 ? 15 : correct.definition.length < 80 ? 30 : 45,
         // Random definition order (0-3, which position has the correct answer)
         defOrder: Math.floor(Math.random() * 4),
-        band: bandBySense.get(question.subjectId) ?? request.band,
+        band: bandBySense.get(question.subjectId) ?? request.band ?? 3,
       });
     }
 
@@ -379,9 +383,15 @@ function buildFilters(request: BankQuestionRequest, params: unknown[], excludeSe
     return `$${params.length}`;
   };
 
-  let sql = `question_type = ${add(request.questionType || QUESTION_TYPE_DEFINITION)}`
-    + ` AND difficulty_band = ${add(request.band)}`
-    + ` AND is_active`;
+  let sql = `question_type = ${add(request.questionType || QUESTION_TYPE_DEFINITION)} AND is_active`;
+
+  if (request.band !== undefined) {
+    sql += ` AND difficulty_band = ${add(request.band)}`;
+  }
+
+  if (request.onlySenseIds) {
+    sql += ` AND senseid = ANY(${add(request.onlySenseIds)}::int[])`;
+  }
 
   if (excludeSenseIds.length > 0) {
     sql += ` AND senseid <> ALL(${add(excludeSenseIds)}::int[])`;

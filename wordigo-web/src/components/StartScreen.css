@@ -211,6 +211,54 @@
   color: var(--color-text-black);
 }
 
+/* Themed runs: a shorter list under the modes */
+.themed-runs {
+  width: 100%;
+  max-width: 550px;
+  margin-top: var(--spacing-8);
+  padding-top: var(--spacing-6);
+  border-top: var(--border-width-thin) solid var(--color-rule);
+}
+
+.themed-runs-title {
+  margin: 0 var(--spacing-6);
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-lg);
+  font-style: italic;
+  font-weight: var(--font-weight-normal);
+  color: var(--color-text-secondary);
+}
+
+.themed-runs-note {
+  margin: var(--spacing-1) var(--spacing-6) var(--spacing-3);
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-tertiary);
+}
+
+.themed-run {
+  display: block;
+  width: 100%;
+  min-height: var(--tap-target);
+  padding: var(--spacing-3) var(--spacing-6);
+  text-align: left;
+  line-height: 1.6;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  transition: all var(--transition-base);
+}
+
+.themed-run:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+
+.themed-run-word {
+  font-size: var(--font-size-xl);
+}
+
 /* Legacy mode title (fallback) */
 .mode-title {
   font-size: var(--font-size-3xl);
