@@ -25,7 +25,7 @@ export function env(name: string): string {
 
 /** Where the app is served from: used to build links sent by email. */
 export function appUrl(): string {
-  return (env('APP_URL') || env('FRONTEND_URL') || 'https://defindable.vercel.app').replace(/\/+$/, '');
+  return (env('APP_URL') || env('FRONTEND_URL') || 'https://defindable.app').replace(/\/+$/, '');
 }
 
 /**
