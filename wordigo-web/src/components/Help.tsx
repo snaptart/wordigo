@@ -26,6 +26,12 @@ const Help: React.FC = () => {
               shows the word it really belongs to, and the right one shows an example and its synonyms.
             </p>
             <p>
+              Most questions are like that. Some turn it round: a definition and four words to
+              choose from; a word and four words, one of which means the opposite; or, at the harder
+              levels, a word and four definitions of which three really are meanings of it and you
+              pick the one that is not. Each says what it is asking.
+            </p>
+            <p>
               A wrong answer is a <strong>strike</strong>. Three strikes end the run. In an endless run
               there is no clock: take as long as you like, and come back to it later if you want.
               A run you leave stays open until you end it.

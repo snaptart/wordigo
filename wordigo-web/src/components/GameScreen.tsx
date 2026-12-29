@@ -5,6 +5,7 @@ import { useCountdown, formatClock } from '../hooks/useCountdown';
 import { getCurrentUser } from '../services/api';
 import type { GameOptions } from '../services/gameStart';
 import type { CompleteGameResponse } from '../types/index';
+import { QUESTION_TYPE_WORD, optionsAreWords, instructionFor } from '../game/questionTypes';
 import WordDisplay from './WordDisplay';
 import DefinitionButton from './DefinitionButton';
 import StrikeCounter from './StrikeCounter';
@@ -266,6 +267,8 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
   }
 
   const answeredCorrectly = showResult && correctIndex !== null && selectedDefinition === correctIndex;
+  const instruction = instructionFor(currentWord.type);
+  const showsWords = optionsAreWords(currentWord.type);
   const endQuestion = isDaily
     ? `end today's challenge with ${sessionScore} pts? there is no second go`
     : `end run and bank ${sessionScore} pts?`;
@@ -324,17 +327,29 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
 
       <div className="game-container">
         <div key={currentWord.historyId}>
-          <WordDisplay
-            word={currentWord.word}
-            pos={currentWord.pos}
-            pronunciation={currentWord.pronunciation}
-          />
+          {currentWord.type === QUESTION_TYPE_WORD ? (
+            // "Which word is this?": the definition is the question
+            <div className="definition-prompt">
+              <span className="definition-prompt-text">{currentWord.prompt}</span>
+              {currentWord.posName && <span className="definition-prompt-pos">{currentWord.posName}</span>}
+            </div>
+          ) : (
+            <WordDisplay
+              word={currentWord.word}
+              pos={currentWord.pos}
+              pronunciation={currentWord.pronunciation}
+            />
+          )}
 
-          <div className="definitions-container">
+          {/* The kinds of question other than the classic one say what is being asked */}
+          {instruction && <p className="question-instruction">{instruction}</p>}
+
+          <div className={`definitions-container ${instruction ? 'has-instruction' : ''}`}>
             {currentWord.definitions.map((definition, index) => (
               <DefinitionButton
                 key={index}
                 definition={definition}
+                showsWord={showsWords}
                 onClick={() => handleAnswer(index)}
                 isSelected={selectedDefinition === index}
                 isCorrect={showResult && correctIndex === index}

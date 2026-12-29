@@ -1,5 +1,6 @@
 import type { CompleteGameResponse } from '../types';
 import ShareResult from './ShareResult';
+import { QUESTION_TYPE_WORD, QUESTION_TYPE_NOT_MEANING, QUESTION_TYPE_ANTONYM } from '../game/questionTypes';
 import './GameResults.css';
 
 interface GameResultsProps {
@@ -115,7 +116,24 @@ function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderbo
                   <span className="missed-headword">{missed.word}</span>
                   {missed.posName && <span className="missed-pos">{missed.posName}</span>}
                   <span className="missed-definition">: {missed.definition}</span>
-                  {missed.chosenDefinition && (
+                  {missed.questionType === QUESTION_TYPE_ANTONYM ? (
+                    <span className="missed-chosen">
+                      its opposite is <strong>{missed.answerWord}</strong>
+                      {missed.chosenWord && <>; you chose <strong>{missed.chosenWord}</strong></>}
+                    </span>
+                  ) : missed.questionType === QUESTION_TYPE_NOT_MEANING ? (
+                    <span className="missed-chosen">
+                      not one of its meanings: “{missed.answerDefinition}”, which is <strong>{missed.answerWord}</strong>
+                      {missed.chosenDefinition && <>; you chose “{missed.chosenDefinition}”, which it does mean</>}
+                    </span>
+                  ) : missed.questionType === QUESTION_TYPE_WORD ? (
+                    missed.chosenWord && (
+                      <span className="missed-chosen">
+                        you chose <strong>{missed.chosenWord}</strong>
+                        {missed.chosenDefinition && <>, which is “{missed.chosenDefinition}”</>}
+                      </span>
+                    )
+                  ) : missed.chosenDefinition && (
                     <span className="missed-chosen">
                       you chose “{missed.chosenDefinition}”
                       {missed.chosenWord && <>, which is <strong>{missed.chosenWord}</strong></>}

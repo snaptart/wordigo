@@ -30,6 +30,9 @@ const DRAW_CAPS: Record<string, number> = {
   level4_part: 2,
   level4_hypernym: 1,
   level5_similar: 2,
+  // "Pick the opposite": at most one synonym of the word among the wrong answers
+  level4_synonym: 1,
+  level5_synonym: 1,
   // People and places
   level2_related_kind: 1,
   level3_same_kind: 1,

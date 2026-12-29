@@ -18,6 +18,8 @@ import { posName, displayWordOfSense } from '../utils/words';
 
 export interface OptionDetail {
   word: string;
+  /** What the word means in this sense. Shown when the options were words. */
+  definition?: string;
   pos?: string;
   posName?: string;
   ipa?: string;
@@ -40,20 +42,27 @@ export const MAX_SYNONYMS = 6;
 
 /**
  * Details for a question's options, in the order `senseIds` is given.
- * `correctSenseId` is the sense the question asks about.
+ * `correctSenseId` is the sense that is the right pick. `question` says what
+ * kind of question it was and which word it was about (the right pick
+ * itself, unless given).
  */
-export async function loadOptionDetails(correctSenseId: number, senseIds: number[]): Promise<OptionDetail[]> {
+export async function loadOptionDetails(
+  correctSenseId: number,
+  senseIds: number[],
+  question: { questionType?: string; subjectSenseId?: number } = {}
+): Promise<OptionDetail[]> {
   const details = new Map<number, OptionDetail>();
 
   // Questions from the bank: everything is already stored with the options
   const [banked, extras] = await Promise.all([
-    getBankOptionDetails(correctSenseId, senseIds),
+    getBankOptionDetails(question.subjectSenseId ?? correctSenseId, senseIds, question.questionType),
     loadEntryExtras(correctSenseId),
   ]);
 
   for (const [senseId, option] of banked) {
     details.set(senseId, {
       word: option.word,
+      definition: option.definition,
       pos: option.pos,
       posName: option.posName,
       ipa: option.pronunciation?.ipa,
@@ -162,6 +171,7 @@ async function describeSenses(senseIds: number[]): Promise<Map<number, OptionDet
 
       return [sense.senseid, {
         word,
+        definition: sense.synsets.definition,
         pos: sense.synsets.pos,
         posName: posName(sense.synsets.pos),
         ipa: pronunciation?.ipa,
