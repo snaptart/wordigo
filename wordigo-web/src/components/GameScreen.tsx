@@ -7,7 +7,7 @@ import WordDisplay from './WordDisplay';
 import DefinitionButton from './DefinitionButton';
 import Timer from './Timer';
 import StrikeCounter from './StrikeCounter';
-import Menu from './Menu';
+import GameHints from './GameHints';
 import type { User } from '../hooks/useAuth';
 
 interface GameScreenProps {
@@ -19,12 +19,6 @@ interface GameScreenProps {
   useTimer?: boolean;
   onGameComplete: (results: CompleteGameResponse) => void;
   onExit: () => void;
-  onProfile: () => void;
-  onSettings: () => void;
-  onHistory: () => void;
-  onWordLookup: () => void;
-  onLogout: () => void;
-  onLogin: () => void;
 }
 
 const MAX_STRIKES = 3;
@@ -47,12 +41,6 @@ function GameScreen({
   useTimer = true,
   onGameComplete,
   onExit,
-  onProfile,
-  onSettings,
-  onHistory,
-  onWordLookup,
-  onLogout,
-  onLogin,
 }: GameScreenProps) {
   const {
     engine,
@@ -80,7 +68,6 @@ function GameScreen({
     startGame,
   } = useGameEngine();
 
-  const [showMenu, setShowMenu] = useState(false);
   const [timerEnabled, setTimerEnabled] = useState(useTimer);
   const [initialTimeLimit, setInitialTimeLimit] = useState(180);
   const [allTimeScore, setAllTimeScore] = useState<number>(0);
@@ -233,6 +220,58 @@ function GameScreen({
     }
   };
 
+  // Keyboard play: 1-4 pick a definition, Enter or Space moves on, W winnows,
+  // D divulges, Esc ends the run. The handlers change on every render, so the
+  // listener reads the latest ones through a ref.
+  const keyActions = useRef({ handleAnswer, handleNext, handleEndRunClick, handleWinnowClick, handleDivulgeClick });
+  const keyState = useRef({ showResult, confirmingEnd, winnowedIndices, optionCount: 0 });
+
+  useEffect(() => {
+    keyActions.current = { handleAnswer, handleNext, handleEndRunClick, handleWinnowClick, handleDivulgeClick };
+    keyState.current = { showResult, confirmingEnd, winnowedIndices, optionCount: currentWord?.definitions.length ?? 0 };
+  });
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+
+      // Leave typing alone, and let a focused button handle its own Enter/Space
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const onButton = tag === 'BUTTON' || tag === 'A';
+
+      const actions = keyActions.current;
+      const state = keyState.current;
+      const key = event.key.toLowerCase();
+
+      if (key >= '1' && key <= '9') {
+        const index = Number(key) - 1;
+        if (index < state.optionCount && !state.showResult && !state.winnowedIndices.includes(index)) {
+          event.preventDefault();
+          void actions.handleAnswer(index);
+        }
+      } else if ((key === 'enter' || key === ' ') && !onButton) {
+        if (state.showResult) {
+          event.preventDefault();
+          void actions.handleNext();
+        }
+      } else if (key === 'n' && state.showResult) {
+        void actions.handleNext();
+      } else if (key === 'w') {
+        void actions.handleWinnowClick();
+      } else if (key === 'd') {
+        void actions.handleDivulgeClick();
+      } else if (key === 'escape') {
+        if (state.confirmingEnd) setConfirmingEnd(false);
+        else actions.handleEndRunClick();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   if (isLoading) {
     return (
       <div className="loading-container">
@@ -243,9 +282,9 @@ function GameScreen({
 
   if (error) {
     return (
-      <div className="error-container">
-        <p className="error-text">{error}</p>
-        <button onClick={onExit}>Back to Start</button>
+      <div className="error-container" role="alert">
+        <p className="error-text">Couldn't start a game. Check your connection and try again.</p>
+        <button className="text-button is-primary" onClick={onExit}>back to the start</button>
       </div>
     );
   }
@@ -365,25 +404,8 @@ function GameScreen({
         winnowDisabled={winnowedIndices.length >= 3 || selectedDefinition !== null || hintsRemaining === 0 || divulgedEarly}
       />
 
-      {/* Global Menu Overlay */}
-      <Menu
-        isOpen={showMenu}
-        onClose={() => setShowMenu(false)}
-        user={user}
-        isGuest={isGuest}
-        onProfile={onProfile}
-        onSettings={onSettings}
-        onHistory={() => {
-          timer.stop();
-          onHistory();
-        }}
-        onWordLookup={() => {
-          timer.stop();
-          onWordLookup();
-        }}
-        onLogout={onLogout}
-        onLogin={onLogin}
-      />
+      {/* Shown once per device: what the score, the buttons and the dots mean */}
+      <GameHints isGuest={isGuest} />
     </div>
   );
 }

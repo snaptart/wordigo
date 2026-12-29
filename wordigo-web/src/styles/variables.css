@@ -53,6 +53,29 @@
   --color-orange: #d97706;
   --color-yellow: #ffc107;
 
+  /* The page itself: off-white paper with a fine grain */
+  --color-paper: #fcfbf9;
+  --paper-texture: url("data:image/svg+xml,%3Csvg viewBox='0 0 400 400' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.1'/%3E%3C/svg%3E");
+  --color-rule: #e0e0e0;                 /* Hairlines between entries */
+  --color-selected-bg: rgba(0, 0, 0, 0.06);
+
+  /* Right and wrong answers */
+  --color-right-bg: #d4edda;
+  --color-right-text: #155724;
+  --color-wrong-bg: #f8d7da;
+  --color-wrong-text: #721c24;
+
+  /* The dots: strikes and hints */
+  --color-strike: #dc3545;
+  --color-hint: #007bff;
+
+  /* Printed-ink look for headwords */
+  --ink-filter: contrast(0.95) brightness(1.05);
+  --ink-shadow: 0.6px 0.6px 0.6px rgba(0, 0, 0, 0.15), -0.6px -0.6px 0.6px rgba(0, 0, 0, 0.08);
+
+  /* Smallest comfortable tap target */
+  --tap-target: 44px;
+
   /* Background Colors */
   --color-bg-main: #fff;
   --color-bg-secondary: #f9fafb;

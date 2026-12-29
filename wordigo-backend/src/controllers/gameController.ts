@@ -159,12 +159,16 @@ export async function start(req: Request, res: Response) {
       });
     }
 
-    // The game is attributed to the logged-in user from their token, if any
+    // The game is attributed to the logged-in user from their token, if any.
+    // `settings` and `startBand` are a guest's device settings; an account's
+    // own saved preferences are used instead when the caller is logged in.
     const gameData = await startGame({
       difficulty,
       userId: caller.userId,
       sessionId: caller.sessionId,
       timerEnabled,
+      deviceSettings: req.body.settings && typeof req.body.settings === 'object' ? req.body.settings : undefined,
+      startBand: req.body.startBand,
     });
 
     res.json({

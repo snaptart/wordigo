@@ -159,6 +159,47 @@ run(async () => {
   r = await post('/game/complete', { gameId: hard.data.gameId, timeRemaining: 0, reason: 'quit' }, session);
   check('ending it twice changes nothing', r.status === 200 && r.data.finalScore === 50, r.data);
 
+  section('Guest settings from the device');
+  const placeDomains: Array<{ lexdomain_id: number }> = await prisma.$queryRawUnsafe(
+    `SELECT m.lexdomain_id FROM category_group_mappings m JOIN category_groups g ON g.id = m.group_id WHERE g.group_key = 'places_locations'`);
+  const placeDomainIds = new Set(placeDomains.map(row => row.lexdomain_id));
+  const domainsOf = async (historyIds: number[]) => {
+    const rows: Array<{ lexdomainid: number }> = await prisma.$queryRawUnsafe(
+      `SELECT sy.lexdomainid FROM wordigo_history h JOIN senses s ON s.senseid = h.senseid JOIN synsets sy ON sy.synsetid = s.synsetid
+        WHERE h."wordigo_history_ID" = ANY($1::int[])`, historyIds);
+    return rows.map(row => row.lexdomainid);
+  };
+
+  const filtered = await post('/game/start', {
+    difficulty: 'medium', sessionId: session, timerEnabled: false,
+    settings: { categories: ['places_locations'], wordLengthFilter: 'short' },
+  }, session);
+  let filteredDomains = await domainsOf(filtered.data.words.map((w: any) => w.historyId));
+  check('Word Categories from the device are honoured', filtered.status === 200 && filtered.data.words.length === 10 && filteredDomains.every(id => placeDomainIds.has(id)), filteredDomains);
+  check('...and so is the word length', filtered.data.words.every((w: any) => w.word.length <= 7), filtered.data.words.map((w: any) => w.word));
+  const filteredBatch = await post('/game/fetch-next-batch', { gameId: filtered.data.gameId, batchSize: 5 }, session);
+  filteredDomains = await domainsOf(filteredBatch.data.words.map((w: any) => w.historyId));
+  check('later batches keep the same filters', filteredBatch.data.words.length === 5 && filteredDomains.every(id => placeDomainIds.has(id)) && filteredBatch.data.words.every((w: any) => w.word.length <= 7), filteredBatch.data.words.map((w: any) => w.word));
+  await post('/game/complete', { gameId: filtered.data.gameId, timeRemaining: 0, reason: 'quit' }, session);
+
+  const junk = await post('/game/start', {
+    difficulty: 'medium', sessionId: session, timerEnabled: false,
+    settings: { categories: ['no_such_group', 42, null], wordLengthFilter: 'enormous' }, startBand: 'high',
+  }, session);
+  check('nonsense settings are ignored, the game starts unfiltered', junk.status === 200 && junk.data.words.length === 10 && junk.data.band === 3, { status: junk.status, band: junk.data?.band });
+  await post('/game/complete', { gameId: junk.data.gameId, timeRemaining: 0, reason: 'quit' }, session);
+
+  const guestAdaptive = await post('/game/start', { difficulty: 'adaptive', sessionId: session, timerEnabled: false, startBand: 4 }, session);
+  const guestAdaptiveBands = (await Promise.all(guestAdaptive.data.words.map((w: any) => questionRecord(w.historyId)))).map(q => q.band);
+  check('a guest can play adaptive, starting at the band their device remembers', guestAdaptive.status === 200 && guestAdaptive.data.adaptive === true && guestAdaptive.data.band === 4 && guestAdaptiveBands.every(band => band === 4), { band: guestAdaptive.data.band, guestAdaptiveBands });
+  const outOfRange = await post('/game/start', { difficulty: 'adaptive', sessionId: session, timerEnabled: false, startBand: 99 }, session);
+  check('an out-of-range start band is clamped', outOfRange.data.band === 5, outOfRange.data.band);
+  const fixedIgnoresBand = await post('/game/start', { difficulty: 'easy', sessionId: session, timerEnabled: false, startBand: 5 }, session);
+  check('a start band does not override a fixed difficulty', fixedIgnoresBand.data.band === 1 && fixedIgnoresBand.data.adaptive === false, fixedIgnoresBand.data.band);
+  for (const started of [guestAdaptive, outOfRange, fixedIgnoresBand]) {
+    await post('/game/complete', { gameId: started.data.gameId, timeRemaining: 0, reason: 'quit' }, session);
+  }
+
   section('More words');
   const batch = await post('/game/fetch-next-batch', { gameId, batchSize: 5 }, session);
   const batchLeaks = LEAKY_KEYS.filter(key => batch.text.includes(`"${key}"`));

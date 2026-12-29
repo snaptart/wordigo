@@ -1,0 +1,32 @@
+/* Log in and sign up: a single entry on the page (see styles/page.css). */
+
+.auth-main {
+  max-width: 480px;
+  padding-top: var(--spacing-12);
+}
+
+/* "keep me logged in": a tick box with its sentence */
+.auth-check {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  min-height: var(--tap-target);
+  margin-top: var(--spacing-4);
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.auth-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+@media (max-width: 768px) {
+  .auth-main {
+    padding-top: var(--spacing-6);
+  }
+}

@@ -126,6 +126,63 @@ export async function resolveWordSelection(
 }
 
 /**
+ * Settings a guest keeps on their own device and sends when a game starts:
+ * the same Word Categories and word length an account saves on the server.
+ */
+export interface DeviceSettings {
+  wordLengthFilter?: unknown;
+  /** Category group keys, as the Settings page lists them */
+  categories?: unknown;
+}
+
+const MAX_DEVICE_CATEGORIES = 30;
+
+/**
+ * Turn a guest's device settings into word filters. Anything unrecognised is
+ * ignored, and null is returned when nothing is filtered at all.
+ */
+export async function resolveDeviceSelection(
+  settings: DeviceSettings | null | undefined
+): Promise<ResolvedWordSelection | null> {
+  if (!settings || typeof settings !== 'object') return null;
+
+  const wordLengthFilter: WordLengthFilter =
+    typeof settings.wordLengthFilter === 'string' && settings.wordLengthFilter in WORD_LENGTH_THRESHOLDS
+      ? (settings.wordLengthFilter as WordLengthFilter)
+      : 'all';
+
+  const groupKeys = Array.isArray(settings.categories)
+    ? settings.categories
+        .filter((key): key is string => typeof key === 'string' && key.length > 0 && key.length <= 50)
+        .slice(0, MAX_DEVICE_CATEGORIES)
+    : [];
+
+  let categoryPreferences: string[] | undefined;
+  let categoryDomainIds: number[] | undefined;
+
+  if (groupKeys.length > 0) {
+    const names = await categoryGroupService.expandGroupKeysToLexdomainNames(groupKeys);
+    if (names.length > 0) {
+      const domains = await prisma.lexdomains.findMany({
+        where: { lexdomainname: { in: names } },
+        select: { lexdomainid: true },
+      });
+      categoryPreferences = names;
+      categoryDomainIds = domains.map(domain => domain.lexdomainid);
+    }
+  }
+
+  if (wordLengthFilter === 'all' && !categoryDomainIds) return null;
+
+  return {
+    wordLengthFilter,
+    allowObscureWords: true,
+    categoryPreferences,
+    categoryDomainIds,
+  };
+}
+
+/**
  * Get a random word with user preferences applied
  * This is the main entry point that should be used instead of getRandomWord
  */

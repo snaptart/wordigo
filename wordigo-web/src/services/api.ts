@@ -109,12 +109,24 @@ export const getDifficultyPresets = async (): Promise<DifficultyPreset[]> => {
   return response.data.data;
 };
 
+/** What a guest's device adds to a new game: their own settings. Ignored by the server for accounts. */
+export interface DeviceGameOptions {
+  settings?: { categories: string[]; wordLengthFilter: string };
+  /** Where the guest's adaptive difficulty had got to (1-5) */
+  startBand?: number;
+}
+
 /** Start a game. The server attributes it to the logged-in user, if any. */
-export const startGame = async (difficulty: string, timerEnabled: boolean = true): Promise<StartGameResponse> => {
+export const startGame = async (
+  difficulty: string,
+  timerEnabled: boolean = true,
+  device: DeviceGameOptions = {}
+): Promise<StartGameResponse> => {
   const response = await api.post('/game/start', {
     difficulty,
     sessionId: getSessionId(),
     timerEnabled,
+    ...device,
   });
   return response.data.data;
 };
@@ -230,6 +242,52 @@ export type CurrentUser = {
 export const getCurrentUser = async (): Promise<CurrentUser> => {
   const response = await api.get('/auth/me');
   return response.data.data;
+};
+
+export interface AuthResult {
+  user: CurrentUser;
+  accessToken: string;
+}
+
+/** Log in. The refresh token arrives as a cookie; the access token is returned. */
+export const logIn = async (credentials: { email: string; password: string; rememberMe?: boolean }): Promise<AuthResult> => {
+  const response = await api.post('/auth/login', credentials);
+  return response.data.data;
+};
+
+/** Create an account and log in to it. */
+export const signUp = async (account: { email: string; username: string; password: string; name?: string }): Promise<AuthResult> => {
+  const response = await api.post('/auth/register', account);
+  return response.data.data;
+};
+
+/**
+ * Log out on the server: it forgets this device's refresh token and clears
+ * the cookie. Failures are ignored; the device forgets its login either way.
+ */
+export const logOut = async (): Promise<void> => {
+  try {
+    await axios.post(`${API_URL}/auth/logout`, {}, { withCredentials: true });
+  } catch {
+    // Nothing useful to do
+  }
+};
+
+/** The server's own words for why a request failed, when it gave any. */
+export const errorMessage = (error: unknown, fallback: string): string => {
+  if (axios.isAxiosError(error)) {
+    const message = error.response?.data?.error;
+    if (typeof message === 'string' && message.length > 0) return message;
+  }
+  return fallback;
+};
+
+export const updateProfile = async (profile: { name: string; email: string }): Promise<void> => {
+  await api.put('/auth/update-profile', profile);
+};
+
+export const changePassword = async (passwords: { currentPassword: string; newPassword: string }): Promise<void> => {
+  await api.put('/auth/change-password', passwords);
 };
 
 // User Preferences API

@@ -6,10 +6,11 @@ import { SprintMode } from '../game/SprintMode';
 import {
   startGame as startGameAPI,
   fetchNextBatch,
-  getUserPreferences,
   winnowWord,
   divulgeWord,
 } from '../services/api';
+import { loadSettings, getGuestBand, setGuestBand, DEFAULT_SETTINGS } from '../services/settings';
+import { giveFeedback } from '../services/feedback';
 import type { PreloadedWord, OptionDetail } from '../types/index';
 
 export type GameMode = 'endless' | 'sprint' | 'categories' | 'daily' | null;
@@ -72,6 +73,8 @@ export function useGameEngine(): UseGameEngineResult {
   const [divulgedEarly, setDivulgedEarly] = useState(false);
   const hintInFlight = useRef(false);
   const batchInFlight = useRef(false);
+  const isGuestGame = useRef(false);
+  const isAdaptiveGame = useRef(false);
 
   /** Clear everything that belongs to the word on screen. */
   const resetWordState = useCallback(() => {
@@ -97,20 +100,32 @@ export function useGameEngine(): UseGameEngineResult {
       setIsLoading(true);
       setError(null);
 
-      let selectedDifficulty = difficulty || 'medium';
-
-      // For endless mode, load user's preferred difficulty if logged in
-      if (mode === 'endless' && userId && !difficulty) {
-        try {
-          const preferences = await getUserPreferences(userId);
-          selectedDifficulty = preferences.defaultDifficulty;
-        } catch (err) {
-          console.warn('Failed to load user preferences, using medium difficulty', err);
-        }
+      // The player's settings: an account's from the server, a guest's from
+      // this device. They decide the difficulty unless the mode chose one.
+      let settings = DEFAULT_SETTINGS;
+      try {
+        settings = await loadSettings(userId);
+      } catch (err) {
+        console.warn('Failed to load settings, using the defaults', err);
       }
 
-      // The server works out who is playing from the login token
-      const gameData = await startGameAPI(selectedDifficulty, useTimer);
+      const selectedDifficulty = difficulty || settings.defaultDifficulty;
+
+      // The server works out who is playing from the login token. An account's
+      // Word Categories and word length are already on the server; a guest's
+      // are sent along from the device.
+      const gameData = await startGameAPI(
+        selectedDifficulty,
+        useTimer,
+        userId
+          ? {}
+          : {
+              settings: { categories: settings.categories, wordLengthFilter: settings.wordLengthFilter },
+              startBand: getGuestBand(),
+            }
+      );
+      isGuestGame.current = !userId;
+      isAdaptiveGame.current = gameData.adaptive ?? false;
 
       // Create appropriate game engine based on mode
       let gameEngine: GameEngine;
@@ -215,6 +230,13 @@ export function useGameEngine(): UseGameEngineResult {
     setCorrectCount(result.correctCount);
     setLastPoints(result.pointsEarned ?? 0);
     setStreak(result.streak ?? 0);
+
+    giveFeedback(result.isCorrect ? 'right' : 'wrong');
+
+    // A guest's adaptive level lives on the device: remember where it has got to
+    if (isGuestGame.current && isAdaptiveGame.current && result.band) {
+      setGuestBand(result.band);
+    }
 
     if (result.sessionScore !== undefined) {
       setSessionScore(result.sessionScore);
