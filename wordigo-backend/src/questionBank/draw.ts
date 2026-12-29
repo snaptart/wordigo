@@ -24,6 +24,9 @@ export const POOL_SIZE = 8;
  * some levels are deliberately a mix. Any tier not listed can supply all three.
  */
 const DRAW_CAPS: Record<string, number> = {
+  // At most one look-alike ("progeny" for "prodigy"): the rest stay near-misses in meaning
+  level4_lookalike: 1,
+  level5_lookalike: 1,
   level4_part: 2,
   level4_hypernym: 1,
   level5_similar: 2,

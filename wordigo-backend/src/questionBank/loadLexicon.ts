@@ -1,15 +1,15 @@
 /**
  * Loads the dictionary from the database into a Lexicon.
  *
- * Read-only. Seven queries, roughly 900,000 small rows in all; used by the
+ * Read-only. Eight queries, roughly a million small rows in all; used by the
  * offline generator, never by the API.
  */
 
 import type { PrismaClient } from '@prisma/client';
-import { Lexicon, LexSense, LOADED_LINK_TYPES } from './lexicon';
+import { Lexicon, LexSense, LOADED_LINK_TYPES, LOADED_WORD_LINK_TYPES } from './lexicon';
 
 export async function loadLexicon(prisma: PrismaClient): Promise<Lexicon> {
-  const [synsets, senses, links, ipaRows, syllableRows, categoryRows, lexdomainRows] = await Promise.all([
+  const [synsets, senses, links, ipaRows, syllableRows, categoryRows, lexdomainRows, wordLinks] = await Promise.all([
     prisma.$queryRawUnsafe<Array<{ synsetId: number; pos: string; definition: string; lexdomainId: number }>>(`
       SELECT synsetid AS "synsetId", pos, definition, lexdomainid AS "lexdomainId"
       FROM synsets
@@ -63,12 +63,22 @@ export async function loadLexicon(prisma: PrismaClient): Promise<Lexicon> {
       SELECT lexdomainid AS "lexdomainId", lexdomainname AS name
       FROM lexdomains
     `),
+
+    // Links between words: derivations (germaneness -> germane), antonyms, pertainyms
+    prisma.$queryRawUnsafe<Array<{ fromWord: number; fromSynset: number; toWord: number; toSynset: number; link: string }>>(`
+      SELECT ll.word1id AS "fromWord", ll.synset1id AS "fromSynset",
+             ll.word2id AS "toWord", ll.synset2id AS "toSynset", lt.link
+      FROM lexlinks ll
+      JOIN linktypes lt ON lt.linkid = ll.linkid
+      WHERE lt.link = ANY($1::text[])
+    `, LOADED_WORD_LINK_TYPES),
   ]);
 
   return new Lexicon({
     synsets,
     senses,
     links,
+    wordLinks,
     ipaByWord: new Map(ipaRows.map(row => [row.word, row.ipa])),
     syllableCountByWord: new Map(syllableRows.map(row => [row.word, row.syllableCount])),
     categoryByLexdomain: new Map(categoryRows.map(row => [row.lexdomainId, row.displayName])),

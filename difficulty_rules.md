@@ -638,3 +638,40 @@ To ensure your SQL and game logic feel "World Class," keep these three linguisti
 ### What's next for your game?
 
 You have a robust engine for generating levels now. **Would you like me to help you design a "Master Level" scoring system based on the "Information Content" (a metric of how rare a word is in a corpus) to determine how many points a player gets?**
+
+---
+
+## As built: what the question bank does today
+
+The conversation above is the design. This section records what the generator (`wordigo-backend/src/questionBank/`) actually does, where it differs or goes further.
+
+### Which band a word is in
+
+A word's band (1 to 5) comes from how common the word is, not from how its definition reads. Four pieces of evidence in the database are added into a commonness score (`rarity.ts`):
+
+| Evidence | Points |
+| --- | --- |
+| Occurrences in WordNet's sense-tagged corpus (SemCor), all the word's meanings together: 1 / 2–4 / 5–19 / 20 or more | 1 / 2 / 3 / 4 |
+| The word is in the pronouncing dictionaries (CMUdict or the IPA list), which cover words in general use | 2 |
+| The word has three or more meanings | 1 |
+| The word is derived from a word that is itself attested ("germaneness" from "germane") | 1 |
+
+| Score | Band | Examples |
+| --- | --- | --- |
+| 6–8 | 1 | argument, clock, delicate, prey |
+| 4–5 | 2 | attic, beak, lethal, tomato |
+| 2–3 | 3 | burglar, hubbub, measles, ziggurat |
+| 1 | 4 | expurgate, germaneness, sesquipedalian |
+| 0 | 5 | aeronaut, caseous, nihility |
+
+Names of people and places use the same score, with "occurrences" counting how often the dictionary's own definitions mention the name, and "three or more meanings" replaced by being widely linked in WordNet.
+
+This is a ranking by familiarity, not a measured frequency. The corpus is small, so a familiar word that happens not to occur in it ("giraffe") lands in band 3 rather than band 1.
+
+The band does two jobs. It sets how close the wrong answers are (the five levels above), and it sets what the word is worth (10 points per band, before streaks and hints).
+
+### Look-alike wrong answers (bands 4 and 5)
+
+A word in band 4 or 5 that has near neighbours in spelling gets one of their definitions as a wrong answer: the definition of "progeny" or "probity" for "prodigy", "astronaut" for "aeronaut". Two words look alike when they are nearly the same length, the same part of speech, and either one letter apart ("affect" / "effect") or sharing their first three letters and last letter with only a few letters different between ("prodigy" / "progeny"). Two forms of one word ("baked" / "baker", "insurrectionist" / "insurrectionism") and words derived from the one being asked are not used (`lookalikes.ts`).
+
+Look-alikes are the first tier of the pool at levels 4 and 5, stored as `level4_lookalike` and `level5_lookalike`. A question shows at most one of them; the other two wrong answers stay near-misses in meaning. Bands 1 to 3 never use them.

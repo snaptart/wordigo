@@ -42,6 +42,14 @@ export type SemanticLink =
   // Named things: Ravel --instance hypernym--> composer
   | 'instance hypernym' | 'instance hyponym';
 
+/**
+ * Links between two words (not two meanings): "germaneness" is derived from
+ * "germane", "hot" is the antonym of "cold".
+ */
+export type WordLink = 'derivation' | 'antonym' | 'pertainym';
+
+export const LOADED_WORD_LINK_TYPES: WordLink[] = ['derivation', 'antonym', 'pertainym'];
+
 export const LOADED_LINK_TYPES: SemanticLink[] = [
   'hypernym', 'hyponym', 'similar', 'also', 'verb group', 'entail', 'cause', 'attribute',
   'part meronym', 'member meronym', 'substance meronym',
@@ -54,6 +62,8 @@ export interface LexiconData {
   senses: LexSense[];
   /** from --link--> to, e.g. terrier --hypernym--> dog */
   links: Array<{ from: number; to: number; link: string }>;
+  /** Links between words, each in one of its meanings: (word, synset) --link--> (word, synset) */
+  wordLinks?: Array<{ fromWord: number; fromSynset: number; toWord: number; toSynset: number; link: string }>;
   /** IPA transcription by word (first one wins) */
   ipaByWord?: Map<string, string>;
   /** CMUdict syllable count by word (first one wins) */
@@ -73,6 +83,10 @@ export class Lexicon {
 
   private readonly links = new Map<number, Map<string, number[]>>();
   private readonly synsetIdsByWord = new Map<number, number[]>();
+  /** Times each word was seen in WordNet's tagged texts, all its meanings together */
+  private readonly corpusCountByWord = new Map<number, number>();
+  private readonly wordLinks = new Map<number, Array<{ link: string; fromSynset: number; toWord: number; toSynset: number }>>();
+  private readonly lemmaByWord = new Map<number, string>();
   /** Synsets whose definition can be offered as a wrong answer, by part of speech */
   private readonly usableByPos = new Map<string, LexSynset[]>();
   /** ...and by part of speech + lexical domain */
@@ -96,6 +110,13 @@ export class Lexicon {
       const ids = this.synsetIdsByWord.get(sense.wordId);
       if (ids) ids.push(sense.synsetId);
       else this.synsetIdsByWord.set(sense.wordId, [sense.synsetId]);
+
+      this.corpusCountByWord.set(sense.wordId, (this.corpusCountByWord.get(sense.wordId) ?? 0) + (sense.tagCount ?? 0));
+      this.lemmaByWord.set(sense.wordId, sense.lemma);
+    }
+
+    for (const { fromWord, fromSynset, toWord, toSynset, link } of data.wordLinks ?? []) {
+      push(this.wordLinks, fromWord, { link, fromSynset, toWord, toSynset });
     }
 
     for (const { from, to, link } of data.links) {
@@ -136,6 +157,49 @@ export class Lexicon {
       if (targets) result.push(...targets);
     }
     return result;
+  }
+
+  /** How many synsets `synsetId` is linked to, by any of the loaded link types. */
+  linkCount(synsetId: number): number {
+    const byType = this.links.get(synsetId);
+    if (!byType) return 0;
+
+    let count = 0;
+    for (const targets of byType.values()) count += targets.length;
+    return count;
+  }
+
+  /**
+   * Words linked to a word by the given kinds of word-to-word link, with the
+   * meaning each link is about.
+   */
+  linkedWords(wordId: number, linkTypes: WordLink[]): Array<{ fromSynset: number; toWord: number; toSynset: number }> {
+    const all = this.wordLinks.get(wordId);
+    if (!all) return [];
+    return all.filter(entry => (linkTypes as string[]).includes(entry.link));
+  }
+
+  /** Times the word was seen in WordNet's sense-tagged texts (SemCor), all its meanings together. */
+  corpusCount(wordId: number): number {
+    return this.corpusCountByWord.get(wordId) ?? 0;
+  }
+
+  /** How many meanings the word has. */
+  senseCount(wordId: number): number {
+    return this.synsetIdsByWord.get(wordId)?.length ?? 0;
+  }
+
+  /** The word's spelling, lower case, as WordNet lists it. */
+  lemmaOf(wordId: number): string | undefined {
+    return this.lemmaByWord.get(wordId);
+  }
+
+  /**
+   * Is the word in the pronouncing dictionaries (CMUdict, or the IPA list)?
+   * They list words in general use, so being there is a sign a word is not obscure.
+   */
+  inPronouncingDictionary(lemma: string): boolean {
+    return this.syllableCountByWord.has(lemma) || this.ipaByWord.has(lemma);
   }
 
   /** Every meaning the word has. Any of them would be a correct answer for it. */
