@@ -27,7 +27,46 @@ const Help: React.FC = () => {
             </p>
             <p>
               A wrong answer is a <strong>strike</strong>. Three strikes end the run. In an endless run
-              there is no clock: take as long as you like.
+              there is no clock: take as long as you like, and come back to it later if you want.
+              A run you leave stays open until you end it.
+            </p>
+          </div>
+        </section>
+
+        <section className="entry">
+          <h2 className="entry-head">
+            <span className="entry-word">sprint</span>
+            <span className="entry-ipa">/sprɪnt/</span>
+            <span className="entry-pos">noun</span>
+          </h2>
+          <span className="entry-def">: a race against the clock: one, two or five minutes</span>
+          <div className="prose">
+            <p>
+              You pick the length and the difficulty, and the clock starts when the first word appears.
+              The game moves to the next word by itself, three strikes still end it, and your
+              Word Categories apply. The clock is kept by the server, so it keeps running if you
+              leave the page, and an answer sent after time is up does not count.
+            </p>
+          </div>
+        </section>
+
+        <section className="entry">
+          <h2 className="entry-head">
+            <span className="entry-word">dai·ly chal·lenge</span>
+            <span className="entry-ipa">/ˈdeɪli ˈtʃælɪndʒ/</span>
+            <span className="entry-pos">noun phrase</span>
+          </h2>
+          <span className="entry-def">: one two-minute game a day, the same for everyone</span>
+          <div className="prose">
+            <p>
+              Everybody gets the same words in the same order, starting easy and getting harder.
+              There are no hints, your settings are set aside, and you get one go. A new challenge
+              starts at midnight UTC.
+            </p>
+            <p>
+              Guests can play. Scores from players with an account go on the day's leaderboard.
+              Afterwards you can copy your result to share: it shows how each answer went without
+              naming a word.
             </p>
           </div>
         </section>
@@ -108,7 +147,7 @@ const Help: React.FC = () => {
           <div className="prose">
             <p>
               The button at the top left banks the points you have and shows your results.
-              Closing the page mid-run banks them too.
+              Leaving the page does not end an endless run: it is there to carry on when you come back.
             </p>
           </div>
         </section>
@@ -123,7 +162,7 @@ const Help: React.FC = () => {
           <div className="prose">
             <p>
               <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> pick a definition.{' '}
-              <kbd>Enter</kbd> or <kbd>Space</kbd> goes to the next word.{' '}
+              <kbd>Enter</kbd> or <kbd>Space</kbd> goes to the next word (in a timed game, without waiting).{' '}
               <kbd>W</kbd> winnows, <kbd>D</kbd> divulges, and <kbd>Esc</kbd> ends the run.
             </p>
           </div>

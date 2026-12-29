@@ -27,6 +27,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--spacing-2);
   padding: var(--spacing-4) var(--spacing-6);
   /* Paper-like background */
   background-color: #fcfbf9;
@@ -42,14 +43,54 @@
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-  flex: 0 0 auto;
+  /* May shrink, so the "end run?" question wraps instead of pushing the clock and score off a narrow screen */
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .game-header .header-center {
   flex: 1 1 auto;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+}
+
+/* The clock of a timed game. It shows the time; the server keeps it. */
+.game-clock {
+  font-family: var(--font-secondary);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  color: var(--color-text-black);
+}
+
+/* The last seconds: heavier, in the strike colour, and beating */
+.game-clock.is-low {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-error-text-dark);
+  animation: clockBeat 1s ease-in-out infinite;
+}
+
+@keyframes clockBeat {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game-clock.is-low {
+    animation: none;
+  }
+}
+
+/* Under a clock, the points line keeps its room so the header does not jump */
+.game-clock + .header-feedback {
+  min-height: 1.5em;
+}
+
+.game-clock + .header-feedback .points-earned-header {
+  font-size: var(--font-size-base);
 }
 
 .points-earned-header {
@@ -226,6 +267,12 @@
 
   .game-header {
     padding: var(--spacing-3) var(--spacing-4);
+  }
+
+  /* On a phone the question takes a line of its own, with its two buttons beneath */
+  .end-run-question {
+    flex-basis: 100%;
+    font-size: var(--font-size-sm);
   }
 
   .score-display {

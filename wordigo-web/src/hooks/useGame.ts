@@ -1,16 +1,21 @@
 import { useState, useCallback, useRef } from 'react';
 import { GameSession } from '../game/GameSession';
 import type { AnswerResult } from '../game/GameSession';
-import { fetchNextBatch, winnowWord, divulgeWord } from '../services/api';
-import { takeGame, BATCH_SIZE } from '../services/gameStart';
+import { fetchNextBatch, winnowWord, divulgeWord, isGameFinishedError, errorMessage } from '../services/api';
+import { takeGame, BATCH_SIZE, type GameOptions } from '../services/gameStart';
 import { setGuestBand } from '../services/settings';
 import { giveFeedback } from '../services/feedback';
 import type { PreloadedWord, OptionDetail, CompleteGameResponse } from '../types/index';
 
-/** The kinds of game there are. */
-export type GameMode = 'endless';
+/**
+ * The kinds of game there are.
+ *   endless: no clock; three strikes end it.
+ *   sprint:  against the clock, for a length the player picks.
+ *   daily:   the same two-minute game for everyone, once a day.
+ */
+export type GameMode = 'endless' | 'sprint' | 'daily';
 
-export const GAME_MODES: GameMode[] = ['endless'];
+export const GAME_MODES: GameMode[] = ['endless', 'sprint', 'daily'];
 
 const MAX_STRIKES = 3;
 
@@ -18,11 +23,14 @@ interface UseGameResult {
   currentWord: PreloadedWord | null;
   /** The word's number in the run, counting from 1 */
   wordNumber: number;
+  /** How many words the game has in all, when that is fixed (the daily challenge); otherwise null */
+  totalWords: number | null;
   selectedDefinition: number | null;   // Position of the definition the player picked
   correctIndex: number | null;         // Position of the right one, once the server has said
   showResult: boolean;
   strikes: number;
   isLoading: boolean;
+  /** Why the game could not start, in words fit to show; null if it did */
   error: string | null;
   answerError: string | null;          // The last answer could not be checked; the word is still open
   hintsRemaining: number;              // Current hint count, as reported by the server (0 for guests)
@@ -32,16 +40,20 @@ interface UseGameResult {
   winnowedIndices: number[];           // Definitions ruled out by hints on this word
   optionDetails: OptionDetail[] | null; // The entry behind each definition, once revealed
   divulgedEarly: boolean;              // The entries were asked for before answering (the word scores nothing)
-  /** The run has ended (third strike) and its results are waiting */
+  /** The run has ended and its results are waiting */
   isRunOver: boolean;
+  /** When the clock runs out, on this device's clock (ms); null for a game with no clock */
+  deadline: number | null;
   /** Start a run in this mode, or carry on the one already open */
-  begin: (mode: GameMode, userId?: number) => Promise<void>;
+  begin: (mode: GameMode, userId?: number, options?: GameOptions) => Promise<void>;
   selectDefinition: (index: number) => Promise<AnswerResult | null>;
   nextWord: () => void;
   winnow: () => Promise<void>;
   divulge: () => Promise<void>;
   /** End the run and bank its score. Null if the server could not be reached. */
   endRun: () => Promise<CompleteGameResponse | null>;
+  /** The clock on screen has reached zero: get the results. Null if the server could not be reached. */
+  timeUp: () => Promise<CompleteGameResponse | null>;
 }
 
 /**
@@ -54,6 +66,7 @@ export function useGame(): UseGameResult {
   // Bumped whenever the session moves to another word, so the screen re-renders
   const [position, setPosition] = useState(0);
   const [answeredBefore, setAnsweredBefore] = useState(0);
+  const [totalWords, setTotalWords] = useState<number | null>(null);
   const [selectedDefinition, setSelectedDefinition] = useState<number | null>(null);
   const [correctIndex, setCorrectIndex] = useState<number | null>(null);
   const [showResult, setShowResult] = useState(false);
@@ -61,6 +74,7 @@ export function useGame(): UseGameResult {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [answerError, setAnswerError] = useState<string | null>(null);
+  const [deadline, setDeadline] = useState<number | null>(null);
 
   // The server owns the hint count, the streak and the score
   const [hintsRemaining, setHintsRemaining] = useState<number>(0);
@@ -75,8 +89,12 @@ export function useGame(): UseGameResult {
 
   const hintInFlight = useRef(false);
   const batchInFlight = useRef(false);
+  // An answer on its way to the server, so "time is up" can wait for it to land
+  const answerInFlight = useRef<Promise<unknown> | null>(null);
   const isGuestGame = useRef(false);
   const isAdaptiveGame = useRef(false);
+  const isTimedGame = useRef(false);
+  const hasFixedWords = useRef(false);
 
   /** Load the entries behind a word's definitions, unless the player has moved on. */
   const loadEntries = useCallback(async (game: GameSession, word: PreloadedWord): Promise<boolean> => {
@@ -111,7 +129,8 @@ export function useGame(): UseGameResult {
 
   /** Ask the server for more words and add them to the queue. */
   const fetchMoreWords = useCallback(async (game: GameSession) => {
-    if (batchInFlight.current) return;
+    // The daily challenge's words all arrive at the start
+    if (batchInFlight.current || hasFixedWords.current) return;
 
     batchInFlight.current = true;
     try {
@@ -124,14 +143,14 @@ export function useGame(): UseGameResult {
     }
   }, []);
 
-  const begin = useCallback(async (mode: GameMode, userId?: number) => {
+  const begin = useCallback(async (mode: GameMode, userId?: number, options?: GameOptions) => {
     setIsLoading(true);
     setError(null);
 
     try {
       // Carries on a run left open by a refresh or the back button, or starts
       // a new one. If the start screen already began fetching it, that is used.
-      const opened = await takeGame(mode, userId);
+      const opened = await takeGame(mode, userId, options);
 
       const game = new GameSession(opened.gameId, opened.words, {
         strikes: opened.strikes,
@@ -140,11 +159,15 @@ export function useGame(): UseGameResult {
 
       isAdaptiveGame.current = opened.adaptive;
       isGuestGame.current = !userId;
+      isTimedGame.current = opened.deadline !== null;
+      hasFixedWords.current = mode === 'daily';
       setAnsweredBefore(opened.wordsCompleted);
+      setTotalWords(mode === 'daily' ? opened.wordsCompleted + opened.words.length : null);
       setStrikes(opened.strikes);
       setHintsRemaining(opened.hintsRemaining);
       setSessionScore(opened.sessionScore);
       setStreak(opened.streak);
+      setDeadline(opened.deadline);
 
       setSession(game);
       showWord(game);
@@ -154,7 +177,9 @@ export function useGame(): UseGameResult {
       }
     } catch (err) {
       console.error('Failed to start a game:', err);
-      setError('Failed to start game');
+      // The server's own words when it refused (the daily challenge was
+      // already played, say); otherwise a connection problem
+      setError(errorMessage(err, "Couldn't start a game. Check your connection and try again."));
     } finally {
       setIsLoading(false);
     }
@@ -169,16 +194,49 @@ export function useGame(): UseGameResult {
     setSelectedDefinition(index);
     setAnswerError(null);
 
+    const sending = session.submitAnswer(index);
+    answerInFlight.current = sending.catch(() => undefined);
+
     let result: AnswerResult;
     try {
-      result = await session.submitAnswer(index);
+      result = await sending;
     } catch (err) {
+      if (isGameFinishedError(err)) {
+        // The game was closed before this answer arrived: the clock ran out.
+        // The answer did not count; fetch the results the server has.
+        const results = await session.end('timeout').catch(() => null);
+        if (results) {
+          return {
+            isCorrect: false,
+            correctIndex: -1,
+            selectedIndex: index,
+            strikes: results.strikes,
+            correctCount: results.correctWords,
+            runOver: true,
+            endedBy: results.reason === 'strikes' ? 'strikes' : 'timeout',
+            expired: true,
+            gameResults: results,
+            pointsEarned: 0,
+            hintsRemaining: 0,
+            sessionScore: results.finalScore,
+            streak: 0,
+            bandChanged: false,
+          } satisfies AnswerResult;
+        }
+      }
+
       // Nothing was recorded as far as we know: let the player answer again.
       // If the server did get it, it will reply with that first answer.
       console.error('Failed to submit answer:', err);
       setSelectedDefinition(null);
       setAnswerError("Couldn't check that answer. Check your connection and try again.");
       return null;
+    }
+
+    if (result.expired) {
+      // Too late: the server did not count it, and has sent the results
+      setSelectedDefinition(null);
+      return result;
     }
 
     setSelectedDefinition(result.selectedIndex);
@@ -202,8 +260,10 @@ export function useGame(): UseGameResult {
     // The reward for answering: the entry for the word, and which word each
     // of the other definitions belonged to. Loaded in the background so the
     // right-or-wrong result is not held up by it. (Nothing to load if the
-    // player had already divulged them.)
-    if (word && !optionDetails) {
+    // player had already divulged them.) Against the clock there is no time
+    // to read it, so it is only fetched when the game stops on a third strike.
+    const pausesToRead = !isTimedGame.current || result.endedBy === 'strikes';
+    if (word && !optionDetails && pausesToRead) {
       void loadEntries(session, word).catch(err => console.error('Failed to load the entry for the word:', err));
     }
 
@@ -264,11 +324,12 @@ export function useGame(): UseGameResult {
   /**
    * Show the dictionary entry behind each definition before answering. The
    * server scores the word as zero for this. (Once a word is answered the
-   * entries are shown anyway, at no cost.)
+   * entries are shown anyway, at no cost.) Not in the daily challenge, which
+   * everyone plays on the same terms.
    */
   const divulge = useCallback(async () => {
     const word = session?.currentWord;
-    if (!session || !word || optionDetails || selectedDefinition !== null) return;
+    if (!session || !word || optionDetails || selectedDefinition !== null || hasFixedWords.current) return;
     if (hintInFlight.current) return;
 
     hintInFlight.current = true;
@@ -296,9 +357,25 @@ export function useGame(): UseGameResult {
     }
   }, [session]);
 
+  const timeUp = useCallback(async () => {
+    if (!session) return null;
+
+    // An answer sent just before zero is given the chance to land: the server
+    // allows it a moment's grace, and closing the game first would lose it
+    await answerInFlight.current;
+
+    try {
+      return await session.end('timeout');
+    } catch (err) {
+      console.error('Failed to get the results:', err);
+      return null;
+    }
+  }, [session]);
+
   return {
     currentWord: session?.currentWord ?? null,
     wordNumber: answeredBefore + position + 1,
+    totalWords,
     selectedDefinition,
     correctIndex,
     showResult,
@@ -314,11 +391,13 @@ export function useGame(): UseGameResult {
     optionDetails,
     divulgedEarly,
     isRunOver: strikes >= MAX_STRIKES || (session?.isOver ?? false),
+    deadline,
     begin,
     selectDefinition,
     nextWord,
     winnow,
     divulge,
     endRun,
+    timeUp,
   };
 }

@@ -61,6 +61,7 @@ export interface OptionDetail {
 
 export interface StartGameResponse {
   gameId: number;
+  mode?: string;
   difficulty: string;
   totalWords: number;
   timeLimit: number;
@@ -68,6 +69,10 @@ export interface StartGameResponse {
   hintsRemaining: number;     // Hints the player starts with (0 for guests)
   band?: number;              // The band the first words are drawn from
   adaptive?: boolean;         // Whether the band follows the player's answers
+  /** When the clock runs out, for a timed game (the server's time); null for endless */
+  endsAt?: string | null;
+  /** The server's time as the reply was sent */
+  serverNow?: string;
   words: PreloadedWord[];
 }
 
@@ -84,6 +89,10 @@ export interface ResumableGame {
   hintsRemaining: number;
   wordsCompleted: number;         // Words answered so far
   correctWords: number;
+  /** When the clock runs out, for a timed game (the server's time); null for endless */
+  endsAt?: string | null;
+  /** The server's time as the reply was sent */
+  serverNow?: string;
   words: PreloadedWord[];         // Issued and not yet answered, in order
 }
 
@@ -93,7 +102,10 @@ export interface SubmitWordResponse {
   selectedIndex: number;      // Position of the answer the server has on record
   strikes: number;
   gameOver: boolean;
-  reason?: 'strikes' | 'timeout';
+  /** Why the game ended with this answer: third strike, the clock, or the last word of a fixed list */
+  reason?: 'strikes' | 'timeout' | 'completed';
+  /** The answer arrived after time was up and was not counted */
+  expired?: boolean;
   pointsEarned: number;       // Points earned for this word
   hintsRemaining: number;     // Updated hint count after this answer
   sessionScore: number;       // Running total score for the game
@@ -115,6 +127,7 @@ export interface DivulgeResponse {
 export type CompleteReason = 'completed' | 'timeout' | 'strikes' | 'quit';
 
 export interface CompleteGameResponse {
+  mode?: string;
   finalScore: number;
   sessionScore: number;          // Same as finalScore
   correctWords: number;
@@ -124,7 +137,13 @@ export interface CompleteGameResponse {
   reason: CompleteReason;
   bestStreak?: number;           // Longest run of right answers in the game
   missedWords?: MissedWord[];    // What the player got wrong, in the order they met it
+  /** Each answer in order: true for right */
+  sequence?: boolean[];
+  /** Seconds left on the clock when a timed game ended */
+  timeRemaining?: number;
   totalPointsAllTime?: number;   // Only for logged-in users
+  /** For the daily challenge: the result to share, and the player's place (signed-in players) */
+  daily?: { date: string; shareText: string; rank?: number };
 }
 
 /** A word the player got wrong, with what it means and what they took it for. */
@@ -139,6 +158,53 @@ export interface MissedWord {
 export interface FetchNextBatchResponse {
   words: PreloadedWord[];
   totalFetched: number;
+}
+
+// The daily challenge
+
+/** A player's result in a day's challenge. */
+export interface DailyResult {
+  score: number;
+  correctWords: number;
+  wordsCompleted: number;
+  bestStreak: number;
+  /** Each answer in order: true for right */
+  sequence: boolean[];
+  /** A result to paste somewhere, with no words in it */
+  shareText: string;
+  /** Place on the day's leaderboard (signed-in players only) */
+  rank?: number;
+}
+
+/** Where the caller stands with today's challenge. */
+export interface DailyStatus {
+  /** Today, by UTC: "2026-12-28" */
+  date: string;
+  /** Seconds until the next challenge */
+  secondsUntilNext: number;
+  /** 'none': not played yet. 'playing': started, clock still running. 'done': finished. */
+  state: 'none' | 'playing' | 'done';
+  result?: DailyResult;
+  /** How many signed-in players are on today's leaderboard */
+  players: number;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  username: string;
+  score: number;
+  correctWords: number;
+  wordsCompleted: number;
+  bestStreak: number;
+  isYou: boolean;
+}
+
+export interface Leaderboard {
+  date: string;
+  players: number;
+  entries: LeaderboardEntry[];
+  /** The caller's own place, when they are signed in and have played */
+  you?: { rank: number; score: number };
 }
 
 // Game History types
@@ -165,6 +231,7 @@ export interface WordHistoryEntry {
 
 export interface GameHistoryEntry {
   gameId: number;
+  mode?: string;
   difficulty: string;
   totalWords: number;
   wordsCompleted: number;

@@ -22,7 +22,8 @@ import {
   ResolvedWordSelection,
   DeviceSettings,
 } from './wordSelectionService';
-import { getBankQuestions, getBankOptions, ServedQuestion } from './questionBankService';
+import { getBankQuestions, getBankOptions, serveFixedQuestions, ServedQuestion } from './questionBankService';
+import { getOrCreateChallenge, recordCompletion, dailyResultOf } from './dailyService';
 import { timerForDefinition } from '../questionBank/generator';
 import { saveAdaptiveBand, getUserPreferences } from './userPreferencesService';
 import { loadOptionDetails, OptionDetail } from './optionDetailService';
@@ -30,6 +31,17 @@ import { displayOrder, winnowOrder } from '../utils/optionOrder';
 import type { PronunciationData } from '../utils/pronunciationBuilder';
 import { applyAnswer, AnswerOutcome, MAX_STRIKES, MAX_HINTS, CORRECT_RESULT } from '../game/rules';
 import { clampBand, DEFAULT_BAND } from '../game/scoring';
+import {
+  SPRINT_DURATIONS,
+  DEFAULT_SPRINT_DURATION,
+  DAILY_DURATION,
+  ANSWER_GRACE_MS,
+  isSprintDuration,
+  deadlineFor,
+  isTimeUp,
+  secondsLeft,
+} from '../game/clock';
+import { utcDateKey, dateFromKey } from '../game/daily';
 
 const MAX_BATCH_SIZE = 20;
 const WORD_BUILD_CONCURRENCY = 10;
@@ -241,6 +253,7 @@ export async function getDetailedGameHistory(
 
     return {
       gameId: game.id,
+      mode: game.mode,
       difficulty: game.difficulty,
       totalWords: game.totalWords,
       wordsCompleted: game.wordsCompleted,
@@ -533,10 +546,13 @@ interface StartGameParams {
   deviceSettings?: DeviceSettings;
   /** Where a guest's adaptive difficulty had got to, from their device. Ignored for accounts. */
   startBand?: unknown;
+  /** Sprint only: how long the game lasts, in seconds (see game/clock.ts) */
+  durationSeconds?: unknown;
 }
 
 interface StartGameResult {
   gameId: number;
+  mode: string;
   difficulty: string;
   totalWords: number;
   timeLimit: number;
@@ -546,6 +562,10 @@ interface StartGameResult {
   band: number;
   /** Whether the band follows the player's answers */
   adaptive: boolean;
+  /** When the clock runs out, for a timed game; null for endless */
+  endsAt: string | null;
+  /** The server's time as this was sent, so the browser can count down on its own clock */
+  serverNow: string;
   words: ClientWord[];
 }
 
@@ -587,20 +607,49 @@ async function resolveGameDifficulty(
   }
 }
 
+/** The account a game is for, or null: the token is verified, but the account may have been deleted since. */
+async function existingAccountId(userId: number | undefined): Promise<number | null> {
+  if (!userId) return null;
+
+  const account = await prisma.users.findUnique({ where: { id: userId }, select: { id: true } });
+  if (!account) {
+    console.warn(`User ID ${userId} not found, creating game without user association`);
+  }
+  return account?.id ?? null;
+}
+
 /**
- * Start a new game with preloaded words
+ * Start a new game with preloaded words.
+ *
+ * Endless and sprint draw words for the player's difficulty and settings;
+ * sprint also starts the clock. The daily challenge is the same fixed game
+ * for everyone (see startDailyGame).
  */
 export async function startGame(params: StartGameParams): Promise<StartGameResult> {
-  // The preset and the account are independent lookups: ask for both at once.
-  // (The user id comes from a verified token, but the account may have been
-  // deleted since.)
-  const [preset, account] = await Promise.all([
+  const mode: GameMode = params.mode ?? 'endless';
+
+  if (mode === 'daily') {
+    return startDailyGame(params);
+  }
+
+  // A sprint lasts one of the lengths on offer; asking for any other is an error
+  let duration: number | null = null;
+  if (mode === 'sprint') {
+    if (params.durationSeconds === undefined || params.durationSeconds === null) {
+      duration = DEFAULT_SPRINT_DURATION;
+    } else if (isSprintDuration(params.durationSeconds)) {
+      duration = params.durationSeconds;
+    } else {
+      throw new GameError(400, `A sprint lasts ${SPRINT_DURATIONS.map(seconds => seconds / 60).join(', ')} minutes`);
+    }
+  }
+
+  // The preset and the account are independent lookups: ask for both at once
+  const [preset, userId] = await Promise.all([
     prisma.game_difficulty_presets.findUnique({
       where: { name: params.difficulty },
     }),
-    params.userId
-      ? prisma.users.findUnique({ where: { id: params.userId }, select: { id: true } })
-      : Promise.resolve(null),
+    existingAccountId(params.userId),
   ]);
 
   if (!preset) {
@@ -609,12 +658,6 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
 
   // Default to timer enabled if not specified
   const timerEnabled = params.timerEnabled !== undefined ? params.timerEnabled : true;
-
-  if (params.userId && !account) {
-    console.warn(`User ID ${params.userId} not found, creating game without user association`);
-  }
-  const userId: number | null = account?.id ?? null;
-  const mode: GameMode = params.mode ?? 'endless';
 
   const [{ band, adaptive }, deviceSelection] = await Promise.all([
     resolveGameDifficulty(userId, preset.difficultyBand, params.startBand),
@@ -631,6 +674,11 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
     closeEarlierRuns({ userId: userId ?? undefined, sessionId: params.sessionId }, mode),
   ]);
 
+  // The clock starts as the game is created: the words go out with the reply,
+  // so there is no moment when a player holds the words and the clock is not running
+  const startedAt = new Date();
+  const endsAt = duration ? deadlineFor(startedAt, duration) : null;
+
   // Create the game record and build its questions at the same time
   const [game, words] = await Promise.all([
     prisma.wordigo_games.create({
@@ -640,7 +688,7 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
         difficulty: params.difficulty,
         mode,
         totalWords: START_BATCH_SIZE,
-        timeLimit: preset.timeLimit,
+        timeLimit: duration ?? preset.timeLimit,
         timerEnabled,
         wordsCompleted: 0,
         correctWords: 0,
@@ -650,6 +698,8 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
         band,
         adaptive,
         selection: deviceSelection ? (deviceSelection as unknown as Prisma.InputJsonValue) : undefined,
+        started_at: duration ? startedAt : null,
+        ends_at: endsAt,
       },
     }),
     // Don't let a word failure reject before the game row exists; handle it below
@@ -675,13 +725,93 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
 
   return {
     gameId: game.id,
+    mode,
     difficulty: params.difficulty,
     totalWords: issuedWords.length,
-    timeLimit: preset.timeLimit,
+    timeLimit: game.timeLimit,
     timerEnabled,
     hintsRemaining: game.hints_remaining,
     band,
     adaptive,
+    endsAt: endsAt ? endsAt.toISOString() : null,
+    serverNow: new Date().toISOString(),
+    words: issuedWords,
+  };
+}
+
+/**
+ * Start the daily challenge: today's fixed questions, two minutes on the
+ * clock, one attempt.
+ *
+ * It ignores difficulty, Word Categories and word length: everyone gets the
+ * same words in the same order. There are no hints. A player who has already
+ * started today's game cannot start another (the database enforces it); the
+ * one they started is carried on through getCurrentGame while its clock runs.
+ */
+async function startDailyGame(params: StartGameParams): Promise<StartGameResult> {
+  const dateKey = utcDateKey(new Date());
+
+  const [userId, challenge] = await Promise.all([
+    existingAccountId(params.userId),
+    getOrCreateChallenge(dateKey),
+  ]);
+
+  const questions = await serveFixedQuestions(challenge.questions);
+
+  const startedAt = new Date();
+  const endsAt = deadlineFor(startedAt, DAILY_DURATION);
+
+  let game;
+  try {
+    game = await prisma.wordigo_games.create({
+      data: {
+        userID: userId,
+        phpSessionID: params.sessionId,
+        difficulty: 'daily',
+        mode: 'daily',
+        challenge_date: dateFromKey(dateKey),
+        totalWords: questions.length,
+        timeLimit: DAILY_DURATION,
+        timerEnabled: true,
+        wordsCompleted: 0,
+        correctWords: 0,
+        gameStatus: 'in_progress',
+        hints_remaining: 0,
+        band: DEFAULT_BAND,
+        adaptive: false,
+        started_at: startedAt,
+        ends_at: endsAt,
+      },
+    });
+  } catch (error) {
+    // The unique index on (player, day): they have had their attempt
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      throw new GameError(409, "You have already played today's challenge. The next one starts at midnight UTC.");
+    }
+    throw error;
+  }
+
+  let issuedWords: ClientWord[];
+  try {
+    issuedWords = await issueWords(game, questions);
+  } catch (error) {
+    // Nothing reached the player, so this was not their attempt
+    await prisma.wordigo_games.delete({ where: { id: game.id } }).catch(() => undefined);
+    throw error;
+  }
+
+  return {
+    gameId: game.id,
+    mode: 'daily',
+    difficulty: 'daily',
+    totalWords: issuedWords.length,
+    timeLimit: DAILY_DURATION,
+    timerEnabled: true,
+    hintsRemaining: 0,
+    band: DEFAULT_BAND,
+    adaptive: false,
+    endsAt: endsAt.toISOString(),
+    serverNow: new Date().toISOString(),
     words: issuedWords,
   };
 }
@@ -696,8 +826,9 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
  * closes the earlier one and banks its score.
  */
 
-export type GameMode = 'endless';
-export const GAME_MODES: GameMode[] = ['endless'];
+/** endless: no clock. sprint: against the clock, the player's choice of length. daily: the same two-minute game for everyone, once a day. */
+export type GameMode = 'endless' | 'sprint' | 'daily';
+export const GAME_MODES: GameMode[] = ['endless', 'sprint', 'daily'];
 
 /** A run can be picked up again for this long after it was started. */
 const RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -710,6 +841,8 @@ function openGamesOf(caller: GameCaller, mode: string): Prisma.wordigo_gamesWher
   return {
     gameStatus: 'in_progress',
     mode,
+    // Only today's daily game can be carried on
+    ...(mode === 'daily' && { challenge_date: dateFromKey(utcDateKey(new Date())) }),
     // Games from before runs could be resumed have no band; they are left alone
     band: { not: null },
     ...(caller.userId
@@ -728,7 +861,40 @@ async function closeEarlierRuns(caller: GameCaller, mode: string): Promise<void>
   });
 
   for (const game of open) {
-    await finalizeGame(game.id, 'quit', 0);
+    await finalizeGame(game.id, 'quit');
+  }
+}
+
+/**
+ * Close timed games whose clock ran out with nobody watching (the tab was
+ * closed, the phone went to sleep), banking what each had scored. Without
+ * this a daily game left like that would never reach the leaderboard.
+ *
+ * `caller`: that player's games. `dailyDateKey`: every player's daily game of
+ * that day.
+ */
+export async function settleExpiredGames(filter: { caller?: GameCaller; dailyDateKey?: string }): Promise<void> {
+  const where: Prisma.wordigo_gamesWhereInput = {
+    gameStatus: 'in_progress',
+    ends_at: { lt: new Date() },
+  };
+
+  if (filter.caller) {
+    if (!filter.caller.userId && !filter.caller.sessionId) return;
+    Object.assign(where, filter.caller.userId
+      ? { userID: filter.caller.userId }
+      : { userID: null, phpSessionID: filter.caller.sessionId });
+  }
+
+  if (filter.dailyDateKey) {
+    where.mode = 'daily';
+    where.challenge_date = dateFromKey(filter.dailyDateKey);
+  }
+
+  const expired = await prisma.wordigo_games.findMany({ where, select: { id: true }, take: 100 });
+
+  for (const game of expired) {
+    await finalizeGame(game.id, 'timeout');
   }
 }
 
@@ -753,6 +919,10 @@ export interface ResumableGame {
   /** Words answered so far */
   wordsCompleted: number;
   correctWords: number;
+  /** When the clock runs out, for a timed game; null for endless */
+  endsAt: string | null;
+  /** The server's time as this was sent */
+  serverNow: string;
   /** The words issued and not yet answered, in the order to ask them */
   words: ResumedWord[];
 }
@@ -773,11 +943,18 @@ export async function getCurrentGame(caller: GameCaller, mode: string): Promise<
 
   if (!game) return null;
 
+  // A timed game whose clock has run out is over, whoever was watching: close
+  // it now (the score so far is banked) and there is nothing to carry on
+  if (isTimeUp(game.ends_at, new Date())) {
+    await finalizeGame(game.id, 'timeout');
+    return null;
+  }
+
   // A run nobody has answered a word in was started ahead of the player (the
   // app fetches a game while they are still on the start screen). It is only
   // worth handing over while it is fresh: after that their settings may have
   // changed, so it is left to be closed when the next run starts.
-  if (game.wordsCompleted === 0 && game.createdAt.getTime() < Date.now() - UNTOUCHED_RUN_WINDOW_MS) {
+  if (!game.ends_at && game.wordsCompleted === 0 && game.createdAt.getTime() < Date.now() - UNTOUCHED_RUN_WINDOW_MS) {
     return null;
   }
 
@@ -798,6 +975,8 @@ export async function getCurrentGame(caller: GameCaller, mode: string): Promise<
     hintsRemaining: game.userID ? Math.max(0, game.hints_remaining || 0) : 0,
     wordsCompleted: game.wordsCompleted,
     correctWords: game.correctWords,
+    endsAt: game.ends_at ? game.ends_at.toISOString() : null,
+    serverNow: new Date().toISOString(),
     words: await rebuildClientWords(waiting),
   };
 }
@@ -924,7 +1103,9 @@ interface SubmitWordAnswerResult {
   selectedIndex: number;
   strikes: number;
   gameOver: boolean;
-  reason?: 'strikes' | 'timeout';
+  reason?: 'strikes' | 'timeout' | 'completed';
+  /** The answer arrived after time was up and was not counted */
+  expired?: boolean;
   pointsEarned: number;       // Points earned for this word
   hintsRemaining: number;     // Updated hint count after this answer
   sessionScore: number;       // Running total score for the game
@@ -958,6 +1139,29 @@ export async function submitWordAnswer(
 
   if (record && record.senseidSelected !== null) {
     return replayAnswer(game, record);
+  }
+
+  // The server keeps the clock. An answer that arrives after time is up is
+  // not counted: the game is closed with the score it had, and the reply says so.
+  if (game.gameStatus === 'in_progress' && isTimeUp(game.ends_at, new Date(), ANSWER_GRACE_MS)) {
+    await finalizeGame(gameId, 'timeout');
+    const gameResults = await buildGameResults(gameId);
+    return {
+      correct: false,
+      correctIndex: -1,
+      selectedIndex,
+      strikes: gameResults.strikes,
+      gameOver: true,
+      reason: 'timeout',
+      expired: true,
+      pointsEarned: 0,
+      hintsRemaining: 0,
+      sessionScore: gameResults.finalScore,
+      streak: 0,
+      band: clampBand(game.band),
+      bandChanged: false,
+      gameResults,
+    };
   }
 
   if (game.gameStatus !== 'in_progress') {
@@ -1006,7 +1210,9 @@ export async function submitWordAnswer(
       {
         strikes: strikesOf(game),
         hintsRemaining: game.hints_remaining || 0,
-        isGuest: !game.userID,
+        // Hints are earned back by players with an account, but never in the
+        // daily challenge: everyone plays that on the same terms
+        isGuest: !game.userID || game.mode === 'daily',
         streak: game.current_streak,
         bestStreak: game.best_streak,
         sessionScore: game.session_score || 0,
@@ -1074,9 +1280,20 @@ export async function submitWordAnswer(
   // The server finishes the game itself on the last strike, so the score is
   // banked even if the client never asks for the results.
   let gameResults: CompleteGameResult | undefined;
+  let endedBy: 'strikes' | 'completed' | undefined;
 
   if (outcome.struckOut) {
-    await finalizeGame(gameId, 'strikes', 0);
+    endedBy = 'strikes';
+  } else if (game.mode === 'daily') {
+    // The daily challenge has a fixed list of words: answering the last one ends it
+    const waiting = await prisma.wordigo_history.count({
+      where: { wordigoGameID: gameId, senseidSelected: null },
+    });
+    if (waiting === 0) endedBy = 'completed';
+  }
+
+  if (endedBy) {
+    await finalizeGame(gameId, endedBy);
     gameResults = await buildGameResults(gameId);
   }
 
@@ -1085,8 +1302,8 @@ export async function submitWordAnswer(
     correctIndex: order.indexOf(record.senseid),
     selectedIndex,
     strikes: outcome.strikes,
-    gameOver: outcome.struckOut,
-    reason: outcome.struckOut ? 'strikes' : undefined,
+    gameOver: !!endedBy,
+    reason: endedBy,
     pointsEarned: outcome.points,
     hintsRemaining: outcome.hintsRemaining,
     sessionScore: outcome.sessionScore,
@@ -1118,7 +1335,10 @@ async function replayAnswer(game: LoadedGame, record: LoadedWord): Promise<Submi
     selectedIndex: order.indexOf(record.senseidSelected),
     strikes,
     gameOver: finished,
-    reason: finished && strikes >= MAX_STRIKES ? 'strikes' : undefined,
+    reason: !finished ? undefined
+      : strikes >= MAX_STRIKES ? 'strikes'
+      : game.failReason === 'timeout' ? 'timeout'
+      : undefined,
     pointsEarned: record.points_earned,
     hintsRemaining: game.userID ? Math.max(0, game.hints_remaining || 0) : 0,
     sessionScore: game.session_score || 0,
@@ -1155,6 +1375,15 @@ export async function winnowWord(params: WordRequest, caller: GameCaller): Promi
 
   if (record.senseidSelected !== null) {
     throw new GameError(409, 'That word has already been answered');
+  }
+
+  if (isTimeUp(game.ends_at, new Date())) {
+    throw new GameError(409, 'Time is up');
+  }
+
+  // Everyone plays the daily challenge on the same terms: no hints
+  if (game.mode === 'daily') {
+    throw new GameError(409, 'The daily challenge has no hints');
   }
 
   // Take the hint from the game, if it has one. Guests never do.
@@ -1238,6 +1467,15 @@ export async function divulgeWord(params: WordRequest, caller: GameCaller): Prom
       throw new GameError(409, 'This game is already finished');
     }
 
+    if (isTimeUp(game.ends_at, new Date())) {
+      throw new GameError(409, 'Time is up');
+    }
+
+    // Everyone plays the daily challenge on the same terms: no looking first
+    if (game.mode === 'daily') {
+      throw new GameError(409, 'The daily challenge has no hints');
+    }
+
     await prisma.wordigo_history.updateMany({
       where: { wordigoHistoryID: record.wordigoHistoryID, senseidSelected: null },
       data: { divulged: true },
@@ -1253,11 +1491,12 @@ export type CompleteReason = 'completed' | 'timeout' | 'strikes' | 'quit';
 
 interface CompleteGameParams {
   gameId: number;
-  timeRemaining: number;
+  /** What the client believes ended the game. The server checks it against its own record. */
   reason?: CompleteReason;
 }
 
 interface CompleteGameResult {
+  mode: string;
   finalScore: number;
   sessionScore: number;          // Same as finalScore
   correctWords: number;
@@ -1267,7 +1506,13 @@ interface CompleteGameResult {
   reason: CompleteReason;
   bestStreak: number;            // Longest run of right answers in the game
   missedWords: MissedWord[];     // What the player got wrong, in the order they met it
+  /** Each answer in order: true for right */
+  sequence: boolean[];
+  /** Seconds left on the clock when a timed game ended (0 when time ran out) */
+  timeRemaining: number;
   totalPointsAllTime?: number;   // Only for logged-in users
+  /** For the daily challenge: the result to share, and the player's place */
+  daily?: { date: string; shareText: string; rank?: number };
 }
 
 /** A word the player got wrong, with what it means and what they took it for. */
@@ -1283,28 +1528,49 @@ interface MissedWord {
 /**
  * Close a game and bank its score. Safe to call more than once: only the call
  * that actually closes the game adds the score to the player's all-time total.
+ *
+ * `requested` is why the caller thinks the game is ending. The server's own
+ * record has the last word: a timed game whose clock has run out ended on
+ * time whatever was asked, and nobody can claim time ran out while it has not.
  */
-async function finalizeGame(
-  gameId: number,
-  reason: CompleteReason,
-  timeRemaining: number
-): Promise<void> {
-  const failed = reason === 'timeout' || reason === 'strikes';
+async function finalizeGame(gameId: number, requested: CompleteReason): Promise<void> {
+  const open = await prisma.wordigo_games.findUnique({ where: { id: gameId } });
+  if (!open || open.gameStatus !== 'in_progress') {
+    return; // Already closed by an earlier call - nothing more to bank
+  }
+
+  const now = new Date();
+
+  let reason: CompleteReason = requested;
+  if (requested !== 'strikes') {
+    if (isTimeUp(open.ends_at, now)) {
+      reason = 'timeout';
+    } else if (requested === 'timeout') {
+      reason = 'quit';
+    } else if (requested === 'completed') {
+      // Only true if every word issued has been answered
+      const waiting = await prisma.wordigo_history.count({
+        where: { wordigoGameID: gameId, senseidSelected: null },
+      });
+      if (waiting > 0) reason = 'quit';
+    }
+  }
 
   // Close the game. Once this succeeds no further answers are accepted, so
-  // the score read below is final.
+  // the score read below is final. Striking out is the only way to fail: a
+  // timed game running out of time is how it is meant to end.
   const closed = await prisma.wordigo_games.updateMany({
     where: { id: gameId, gameStatus: 'in_progress' },
     data: {
-      gameStatus: failed ? 'failed' : 'completed',
+      gameStatus: reason === 'strikes' ? 'failed' : 'completed',
       failReason: reason === 'completed' ? null : reason,
-      timeRemaining: Math.max(0, Math.floor(Number(timeRemaining) || 0)),
-      completedAt: new Date(),
+      timeRemaining: secondsLeft(open.ends_at, now),
+      completedAt: now,
     },
   });
 
   if (closed.count === 0) {
-    return; // Already closed by an earlier call - nothing more to bank
+    return; // Closed by another request in the meantime
   }
 
   const game = await prisma.wordigo_games.findUnique({ where: { id: gameId } });
@@ -1333,6 +1599,13 @@ async function finalizeGame(
     });
   }
 
+  // A signed-in player's daily game goes on the day's leaderboard. Never
+  // fails the request: the game itself is already banked.
+  if (game.mode === 'daily') {
+    await recordCompletion({ ...game, finalScore })
+      .catch(error => console.error('Error recording the daily result:', error));
+  }
+
   // Drop the questions that were issued but never answered
   await prisma.wordigo_history.deleteMany({
     where: {
@@ -1356,19 +1629,19 @@ async function buildGameResults(gameId: number): Promise<CompleteGameResult> {
 
   const finalScore = game.finalScore ?? game.session_score ?? 0;
 
-  const [user, missed] = await Promise.all([
+  const [user, answered] = await Promise.all([
     game.userID
       ? prisma.users.findUnique({
           where: { id: game.userID },
           select: { total_points_all_time: true },
         })
       : Promise.resolve(null),
-    // The words answered wrong, with the definition that was picked instead
+    // Every word answered, in order, with the definition that was picked
     prisma.wordigo_history.findMany({
       where: {
         wordigoGameID: gameId,
         senseidSelected: { not: null },
-        wordigoResult: { not: CORRECT_RESULT, gte: 1 },
+        wordigoResult: { gte: 1 },
       },
       orderBy: { wordigoHistoryID: 'asc' },
       include: {
@@ -1378,7 +1651,10 @@ async function buildGameResults(gameId: number): Promise<CompleteGameResult> {
     }),
   ]);
 
-  return {
+  const missed = answered.filter(row => row.wordigoResult !== CORRECT_RESULT);
+
+  const results: CompleteGameResult = {
+    mode: game.mode,
     finalScore,
     sessionScore: finalScore,
     correctWords: game.correctWords,
@@ -1394,23 +1670,31 @@ async function buildGameResults(gameId: number): Promise<CompleteGameResult> {
       chosenDefinition: row.selectedSense?.synsets.definition,
       chosenWord: row.selectedSense ? displayWordOfSense(row.selectedSense) : undefined,
     })),
+    sequence: answered.map(row => row.wordigoResult === CORRECT_RESULT),
+    timeRemaining: game.timeRemaining ?? 0,
     totalPointsAllTime: game.userID ? user?.total_points_all_time || 0 : undefined,
   };
-}
 
+  if (game.mode === 'daily' && game.challenge_date) {
+    const daily = await dailyResultOf(game);
+    results.daily = { date: utcDateKey(game.challenge_date), shareText: daily.shareText, rank: daily.rank };
+  }
+
+  return results;
+}
 
 /**
  * Complete a game and return its results.
  *
- * Used when the player ends a run themselves (quit, timeout, last word). A
- * game that ended on strikes was already closed when the last answer was
- * submitted; calling this again just returns the same results.
+ * Used when the player ends a run themselves, or when the browser's countdown
+ * reaches zero. A game that ended on strikes was already closed when the last
+ * answer was submitted; calling this again just returns the same results.
  */
 export async function completeGame(
   params: CompleteGameParams,
   caller: GameCaller
 ): Promise<CompleteGameResult> {
-  const { gameId, timeRemaining, reason = 'completed' } = params;
+  const { gameId, reason = 'quit' } = params;
 
   const game = await prisma.wordigo_games.findUnique({
     where: { id: gameId },
@@ -1422,7 +1706,8 @@ export async function completeGame(
 
   assertGameAccess(game, caller);
 
-  await finalizeGame(gameId, reason, timeRemaining);
+  // Striking out is something only the server can decide
+  await finalizeGame(gameId, reason === 'strikes' ? 'quit' : reason);
 
   return buildGameResults(gameId);
 }
@@ -1471,6 +1756,14 @@ export async function fetchNextBatch(
 
   if (game.gameStatus !== 'in_progress') {
     throw new GameError(409, 'This game is already finished');
+  }
+
+  if (game.mode === 'daily') {
+    throw new GameError(409, "The daily challenge's words are fixed");
+  }
+
+  if (isTimeUp(game.ends_at, new Date())) {
+    throw new GameError(409, 'Time is up');
   }
 
   // Get all sense IDs already issued in this game to avoid duplicates

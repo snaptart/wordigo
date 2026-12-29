@@ -9,7 +9,9 @@ import type {
   CompleteGameResponse,
   CompleteReason,
   FetchNextBatchResponse,
-  GameHistoryResponse
+  GameHistoryResponse,
+  DailyStatus,
+  Leaderboard
 } from '../types/index';
 
 const API_URL = import.meta.env.VITE_API_URL || '/api';
@@ -144,20 +146,28 @@ export interface DeviceGameOptions {
   startBand?: number;
 }
 
+/** What the player chose for a new game. The daily challenge takes neither. */
+export interface NewGameOptions extends DeviceGameOptions {
+  difficulty?: string;
+  /** How long a sprint lasts, in seconds */
+  durationSeconds?: number;
+}
+
 /** Start a game. The server attributes it to the logged-in user, if any. */
-export const startGame = async (
-  mode: string,
-  difficulty: string,
-  device: DeviceGameOptions = {}
-): Promise<StartGameResponse> => {
+export const startGame = async (mode: string, options: NewGameOptions = {}): Promise<StartGameResponse> => {
   const response = await api.post('/game/start', {
     mode,
-    difficulty,
     sessionId: getSessionId(),
-    ...device,
+    ...options,
   });
   return response.data.data;
 };
+
+/** The server refused because the game is over: time ran out, or it was ended elsewhere. */
+export const isGameFinishedError = (error: unknown): boolean =>
+  axios.isAxiosError(error)
+  && error.response?.status === 409
+  && /already finished|time is up/i.test(String(error.response?.data?.error ?? ''));
 
 const ANSWER_RETRY_DELAY_MS = 600;
 
@@ -211,9 +221,12 @@ export const divulgeWord = async (data: {
   return response.data.data;
 };
 
+/**
+ * End a game and get its results. `reason` is what the app believes ended it;
+ * the server checks that against its own record and clock.
+ */
 export const completeGame = async (data: {
   gameId: number;
-  timeRemaining: number;
   reason?: CompleteReason;
 }): Promise<CompleteGameResponse> => {
   const response = await api.post('/game/complete', data);
@@ -225,6 +238,20 @@ export const fetchNextBatch = async (data: {
   batchSize?: number;
 }): Promise<FetchNextBatchResponse> => {
   const response = await api.post('/game/fetch-next-batch', data);
+  return response.data.data;
+};
+
+// The daily challenge
+
+/** Where the caller stands with today's challenge. */
+export const getDailyStatus = async (): Promise<DailyStatus> => {
+  const response = await api.get('/daily');
+  return response.data.data;
+};
+
+/** A day's leaderboard (today's if no date is given). */
+export const getDailyLeaderboard = async (date?: string): Promise<Leaderboard> => {
+  const response = await api.get('/daily/leaderboard', { params: date ? { date } : undefined });
   return response.data.data;
 };
 

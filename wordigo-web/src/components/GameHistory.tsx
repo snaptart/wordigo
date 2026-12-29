@@ -37,11 +37,24 @@ function formatDuration(timeLimit: number, timeRemaining: number): string {
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 }
 
+/** What kind of game it was: "medium" for an endless run, "sprint, medium", "daily challenge". */
+function describeGame(game: GameHistoryEntry): string {
+  if (game.mode === 'daily') return 'daily challenge';
+  const difficulty = DIFFICULTY_NAMES[game.difficulty] ?? game.difficulty.replace('_', ' ');
+  return game.mode === 'sprint' ? `sprint, ${difficulty}` : difficulty;
+}
+
+/** What to call it in a sentence. */
+function nounFor(game: GameHistoryEntry): string {
+  if (game.mode === 'daily') return 'daily challenge';
+  return game.mode === 'sprint' ? 'sprint' : 'run';
+}
+
 /** How the game ended, in words. */
 function describeEnding(game: GameHistoryEntry): string {
   if (game.failReason === 'strikes') return 'three strikes';
   if (game.failReason === 'timeout') return 'out of time';
-  if (game.failReason === 'quit') return 'run ended by the player';
+  if (game.failReason === 'quit') return 'ended by the player';
   if (game.gameStatus === 'completed') return 'completed';
   return game.gameStatus;
 }
@@ -152,7 +165,7 @@ function GameHistory() {
                 <span className="entry-head">
                   <span className="entry-word">{formatDay(game.createdAt)}</span>
                   <span className="entry-ipa">{formatTime(game.createdAt)}</span>
-                  <span className="entry-pos">{DIFFICULTY_NAMES[game.difficulty] ?? game.difficulty.replace('_', ' ')}</span>
+                  <span className="entry-pos">{describeGame(game)}</span>
                 </span>
                 <span className="entry-meta">
                   [{[
@@ -160,11 +173,13 @@ function GameHistory() {
                     `WORDS - ${game.correctWords} of ${game.wordsCompleted} right`,
                     `ACCURACY - ${game.accuracy.toFixed(1)}%`,
                     // Only games played against a clock recorded how much of it was left
-                    game.timerEnabled && game.timeRemaining > 0 ? `TIME - ${formatDuration(game.timeLimit, game.timeRemaining)}` : null,
+                    game.mode === 'sprint' || game.mode === 'daily'
+                      ? `TIME - ${formatDuration(game.timeLimit, game.timeRemaining)} of ${formatDuration(game.timeLimit, 0)}`
+                      : game.timerEnabled && game.timeRemaining > 0 ? `TIME - ${formatDuration(game.timeLimit, game.timeRemaining)}` : null,
                   ].filter(Boolean).join('; ')}]
                 </span>
                 <span className="entry-def">
-                  : a run that scored <strong>{game.finalScore}</strong> {game.finalScore === 1 ? 'point' : 'points'}
+                  : a {nounFor(game)} that scored <strong>{game.finalScore}</strong> {game.finalScore === 1 ? 'point' : 'points'}
                 </span>
                 <span className="history-toggle">{isExpanded ? 'hide the words ▴' : 'show the words ▾'}</span>
               </button>

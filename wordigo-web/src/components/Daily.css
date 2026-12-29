@@ -1,0 +1,89 @@
+/* The daily challenge page: the result to share and the day's leaderboard.
+   Everything else on the page is the shared dictionary-page look (page.css). */
+
+/* The result as it will be pasted: score, then a square per answer */
+.share-result {
+  margin-top: var(--spacing-3);
+}
+
+.share-text {
+  margin: 0;
+  padding: var(--spacing-3) var(--spacing-4);
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+  line-height: 1.5;
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-left: var(--border-width-base) solid var(--color-rule);
+  user-select: all;
+}
+
+/* The leaderboard: a ruled table, like the rest of the page */
+.leaderboard {
+  width: 100%;
+  margin-top: var(--spacing-3);
+  border-collapse: collapse;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+  color: var(--color-text-primary);
+}
+
+.leaderboard th {
+  padding: var(--spacing-2);
+  font-size: var(--font-size-sm);
+  font-style: italic;
+  font-weight: var(--font-weight-normal);
+  text-align: left;
+  color: var(--color-text-secondary);
+  border-bottom: var(--border-width-thin) solid var(--color-rule);
+}
+
+.leaderboard td {
+  padding: var(--spacing-2);
+  border-bottom: var(--border-width-thin) solid var(--color-rule);
+}
+
+.leaderboard .leaderboard-rank {
+  width: 3.5em;
+  font-family: var(--font-secondary);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-tertiary);
+}
+
+.leaderboard th.leaderboard-rank {
+  font-family: var(--font-definitions);
+  font-weight: var(--font-weight-normal);
+  color: var(--color-text-secondary);
+}
+
+.leaderboard .leaderboard-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.leaderboard .leaderboard-player {
+  font-family: var(--font-secondary);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-black);
+  overflow-wrap: anywhere;
+}
+
+/* The player's own row: shaded, and it says "(you)" */
+.leaderboard tr.is-you td {
+  background-color: var(--color-selected-bg);
+}
+
+.leaderboard-you {
+  font-family: var(--font-definitions);
+  font-style: italic;
+  font-weight: var(--font-weight-normal);
+  color: var(--color-text-secondary);
+}
+
+.page .entry-note a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

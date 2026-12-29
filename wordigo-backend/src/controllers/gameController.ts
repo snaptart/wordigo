@@ -23,8 +23,11 @@ import {
   GameCaller,
   CompleteReason
 } from '../services/gameService';
+import { DailyError } from '../services/dailyService';
 
-const COMPLETE_REASONS: CompleteReason[] = ['completed', 'timeout', 'strikes', 'quit'];
+// What a client may say ended a game. Striking out is decided by the server alone,
+// and the server checks the rest against its own clock and record.
+const COMPLETE_REASONS: CompleteReason[] = ['completed', 'timeout', 'quit'];
 
 /**
  * Who is calling: the logged-in user (set by the auth middleware from a
@@ -47,7 +50,7 @@ function getCaller(req: Request): GameCaller {
  * and a message that is safe to show; anything else is a 500.
  */
 function sendError(res: Response, error: unknown, fallbackMessage: string) {
-  if (error instanceof GameError) {
+  if (error instanceof GameError || error instanceof DailyError) {
     return res.status(error.status).json({
       success: false,
       error: error.message,
@@ -155,7 +158,10 @@ export async function start(req: Request, res: Response) {
     const caller = getCaller(req);
 
     // Validate required fields
-    if (!difficulty || typeof difficulty !== 'string' || !caller.sessionId) {
+    // The daily challenge is the same for everyone, so it takes no difficulty
+    const isDaily = req.body.mode === 'daily';
+
+    if ((!isDaily && (!difficulty || typeof difficulty !== 'string')) || !caller.sessionId) {
       return res.status(400).json({
         success: false,
         error: 'Missing required fields: difficulty and sessionId',
@@ -173,6 +179,7 @@ export async function start(req: Request, res: Response) {
       mode: GAME_MODES.includes(req.body.mode) ? (req.body.mode as GameMode) : undefined,
       deviceSettings: req.body.settings && typeof req.body.settings === 'object' ? req.body.settings : undefined,
       startBand: req.body.startBand,
+      durationSeconds: req.body.durationSeconds,
     });
 
     res.json({
@@ -300,10 +307,9 @@ export async function divulge(req: Request, res: Response) {
 export async function complete(req: Request, res: Response) {
   try {
     const gameId = Number(req.body.gameId);
-    const timeRemaining = Number(req.body.timeRemaining) || 0;
     const reason: CompleteReason = COMPLETE_REASONS.includes(req.body.reason)
       ? req.body.reason
-      : 'completed';
+      : 'quit';
 
     // Validate required fields
     if (!Number.isInteger(gameId)) {
@@ -316,7 +322,6 @@ export async function complete(req: Request, res: Response) {
     const result = await completeGame(
       {
         gameId,
-        timeRemaining,
         reason,
       },
       getCaller(req)
