@@ -4,7 +4,7 @@
 
 import { Request, Response } from 'express';
 import { requestPasswordReset, resetPassword, PasswordResetError } from '../services/passwordResetService';
-import { getFeatures } from '../config/features';
+import { getFeatures, getPublicKeys } from '../config/features';
 
 const NOT_AVAILABLE = 'Password reset is not available yet.';
 
@@ -63,5 +63,6 @@ export async function resetPasswordWithToken(req: Request, res: Response) {
  * Which optional features this deployment has switched on.
  */
 export function getConfig(_req: Request, res: Response) {
-  res.json({ success: true, data: { features: getFeatures() } });
+  // The keys are public ones: what a browser needs in order to use a feature that is on
+  res.json({ success: true, data: { features: getFeatures(), keys: getPublicKeys() } });
 }

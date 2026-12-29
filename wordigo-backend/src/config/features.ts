@@ -5,7 +5,9 @@
  * until its environment variables are set. Nothing here pretends to work
  * without them. The app reads the result from GET /api/config.
  *
- *   Password reset   RESEND_API_KEY, EMAIL_FROM   (and APP_URL for the link)
+ *   Password reset     RESEND_API_KEY, EMAIL_FROM   (and APP_URL for the link)
+ *   Google sign-in     GOOGLE_CLIENT_ID
+ *   Daily reminder     VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY   (and CRON_SECRET for the daily send)
  */
 
 /** Trimmed value of an environment variable, or '' if it is not set. */
@@ -37,11 +39,33 @@ export function emailLoggedInDevelopment(): boolean {
 export interface Features {
   /** "Forgot your password?" is offered */
   passwordReset: boolean;
+  /** "Continue with Google" is offered */
+  googleSignIn: boolean;
+  /** The daily reminder can be switched on in Settings */
+  dailyReminder: boolean;
+}
+
+/**
+ * Values the browser needs to use a feature. Neither is a secret: a Google
+ * client id and a push public key are both meant to be handed to browsers.
+ */
+export interface PublicKeys {
+  googleClientId?: string;
+  pushPublicKey?: string;
+}
+
+export function getPublicKeys(): PublicKeys {
+  return {
+    googleClientId: env('GOOGLE_CLIENT_ID') || undefined,
+    pushPublicKey: env('VAPID_PUBLIC_KEY') && env('VAPID_PRIVATE_KEY') ? env('VAPID_PUBLIC_KEY') : undefined,
+  };
 }
 
 /** What is switched on in this deployment. Safe to send to the browser. */
 export function getFeatures(): Features {
   return {
     passwordReset: emailConfigured() || emailLoggedInDevelopment(),
+    googleSignIn: env('GOOGLE_CLIENT_ID') !== '',
+    dailyReminder: env('VAPID_PUBLIC_KEY') !== '' && env('VAPID_PRIVATE_KEY') !== '',
   };
 }

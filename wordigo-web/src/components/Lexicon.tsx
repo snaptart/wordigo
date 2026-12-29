@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import PageHeader from './PageHeader';
 import ShareResult from './ShareResult';
 import { useAuth } from '../hooks/useAuth';
 import { getLexicon, estimateVocabulary } from '../services/api';
 import { deviceLexiconPage, deviceBandRecords, type LexiconFilter } from '../services/lexicon';
+import { track } from '../services/analytics';
 import type { LexiconPage, VocabularyReport } from '../types/index';
 import './Lexicon.css';
 
@@ -24,8 +25,13 @@ const format = (value: number) => value.toLocaleString('en-US');
  * is kept on this device.
  */
 const Lexicon: React.FC = () => {
+  const navigate = useNavigate();
   const { user, isGuest } = useAuth();
   const userId = user?.id;
+
+  useEffect(() => {
+    track('page', 'lexicon');
+  }, []);
 
   const [filter, setFilter] = useState<LexiconFilter>('all');
   const [page, setPage] = useState(1);
@@ -93,6 +99,18 @@ const Lexicon: React.FC = () => {
               [MET - {format(summary.met)}; KNOWN - {format(summary.known)}; TO LEARN - {format(summary.missed)}]
             </span>
           )}
+          {summary && summary.missed > 0 && (
+            <div className="button-row">
+              <button className="text-button is-primary" onClick={() => navigate('/play/review')}>
+                review {summary.missed === 1 ? 'the word' : `up to ten of the ${summary.missed} words`} to learn →
+              </button>
+            </div>
+          )}
+          {summary && summary.missed > 0 && (
+            <span className="entry-note">
+              A review asks your missed words again. It has no strikes and no points: get a word right and it moves to known.
+            </span>
+          )}
           {isGuest && (
             <span className="entry-note">
               As a guest your lexicon is kept on this device.{' '}
@@ -116,7 +134,7 @@ const Lexicon: React.FC = () => {
                   A rough estimate, from your {format(vocabulary.answered)} answers: the share you get right at each
                   level, less what guessing would get you, times the words at that level. It moves as you play.
                 </span>
-                {vocabulary.shareText && <ShareResult text={vocabulary.shareText} note="It is an estimate about this game's words, not a test score." />}
+                {vocabulary.shareText && <ShareResult text={vocabulary.shareText} kind="vocabulary" note="It is an estimate about this game's words, not a test score." />}
               </>
             ) : (
               <span className="entry-def">

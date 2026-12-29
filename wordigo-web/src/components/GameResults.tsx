@@ -1,4 +1,6 @@
+import { Link } from 'react-router-dom';
 import type { CompleteGameResponse, MissedWord } from '../types';
+import { track } from '../services/analytics';
 import ShareResult from './ShareResult';
 import { useAuth } from '../hooks/useAuth';
 import { useStanding } from '../hooks/useRanks';
@@ -17,6 +19,8 @@ interface GameResultsProps {
   onLeaderboard?: () => void;
   /** For placement: go on to the first run */
   onContinue?: () => void;
+  /** A guest has just had a good run: ask whether they want to keep it */
+  offerSignUp?: boolean;
   /** Go back to the start screen */
   onDone: () => void;
 }
@@ -32,6 +36,7 @@ function gameName(mode?: string): string {
     case 'daily': return "today's challenge";
     case 'pack': return 'a themed run';
     case 'placement': return 'placement';
+    case 'review': return 'a review';
     default: return 'an endless run';
   }
 }
@@ -94,7 +99,7 @@ function MissedNote({ missed }: { missed: MissedWord }) {
  * headword is their name, their rank stands where the pronunciation would,
  * and what they did in the game is set out as numbered senses.
  */
-function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderboard, onContinue, onDone }: GameResultsProps) {
+function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderboard, onContinue, offerSignUp, onDone }: GameResultsProps) {
   const { user } = useAuth();
   const standing = useStanding(results.totalPointsAllTime);
 
@@ -104,6 +109,9 @@ function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderbo
   const accuracy = answered > 0 ? Math.round((results.correctWords / answered) * 100) : 0;
   const missedWords = results.missedWords ?? [];
   const isPlacement = mode === 'placement';
+  const isReview = mode === 'review';
+  // Placement and review are practice: they are not scored
+  const isPractice = isPlacement || isReview;
   const level = results.placement?.band;
 
   return (
@@ -131,6 +139,8 @@ function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderbo
                   ? <><strong>level {level}</strong> of 5 ({LEVEL_NAMES[level]})</>
                   : <>the usual level, placement having been cut short</>}
               </li>
+            ) : isReview ? (
+              <li>: one who went back over {answered === 1 ? 'a word' : `${answered} words`} they had missed</li>
             ) : (
               <li>
                 : one who scored <strong className="results-score">{format(results.finalScore)}</strong>{' '}
@@ -139,15 +149,16 @@ function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderbo
             )}
             <li>
               : one who knew <strong>{results.correctWords}</strong> of {answered} {answered === 1 ? 'word' : 'words'}
-              {answered > 0 && !isPlacement && <> ({accuracy}%)</>}
+              {isReview && <> this time</>}
+              {answered > 0 && !isPractice && <> ({accuracy}%)</>}
             </li>
-            {results.bestStreak !== undefined && results.bestStreak > 1 && !isPlacement && (
+            {results.bestStreak !== undefined && results.bestStreak > 1 && !isPractice && (
               <li>: one whose longest streak was <strong>{results.bestStreak}</strong> in a row</li>
             )}
             {results.daily?.rank !== undefined && (
               <li>: the player placed <strong>{ordinal(results.daily.rank)}</strong> on today's leaderboard</li>
             )}
-            {results.totalPointsAllTime !== undefined && !isPlacement && (
+            {results.totalPointsAllTime !== undefined && !isPractice && (
               <li>
                 : the holder of <strong>{format(results.totalPointsAllTime)}</strong> points in all
                 {standing && (
@@ -160,12 +171,36 @@ function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderbo
             )}
           </ol>
 
+          {isReview && (
+            <span className="entry-note">
+              A review is practice: no points. A word you get right in a review moves to known in your lexicon.
+            </span>
+          )}
+
           {isPlacement && level && (
             <span className="entry-note">
               From here the game follows how you are doing: a good run of answers moves you up a level, a bad one down.
             </span>
           )}
         </section>
+
+        {offerSignUp && (
+          <section className="entry" aria-labelledby="results-keep">
+            <h2 className="entry-head" id="results-keep">
+              <span className="entry-word entry-word-sub">keep</span>
+              <span className="entry-pos">verb</span>
+            </h2>
+            <span className="entry-def">: to hold on to a run like that one</span>
+            <span className="entry-note">
+              As a guest, your scores and your lexicon live on this device only. With an account they are
+              kept, they count toward a rank, and they go on the leaderboards. It is free and takes a minute.
+            </span>
+            <div className="button-row">
+              <Link className="text-button is-primary" to="/signup" onClick={() => track('signup_prompt', 'followed')}>sign up →</Link>
+              <Link className="text-button" to="/login">log in</Link>
+            </div>
+          </section>
+        )}
 
         {results.daily && (
           <section className="entry" aria-label="Share your result">

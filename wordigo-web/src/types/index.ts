@@ -247,6 +247,30 @@ export interface Rank {
   from: number;
 }
 
+/** Personal bests and the days played: an account's from the server, a guest's from their device. */
+export interface Progress {
+  bests: Array<{ mode: string; score: number; on: string }>;
+  /** The longest run of right answers in any game */
+  bestStreak: number;
+  gamesPlayed: number;
+  /** Days in a row with at least one game */
+  days: { current: number; longest: number };
+  /** The last twelve weeks, Monday first: which days had a game */
+  calendar: Array<{ day: string; played: boolean }>;
+  today: string;
+}
+
+/** A weekly or all-time leaderboard. */
+export interface BoardPage {
+  board: 'weekly' | 'all-time';
+  /** For the weekly board: the Monday (UTC) the week began */
+  weekStart?: string;
+  players: number;
+  entries: Array<{ rank: number; username: string; points: number; isYou: boolean }>;
+  /** The caller's own place, when they are signed in and on the board */
+  you?: { rank: number; points: number };
+}
+
 /** A pack or themed run: a game with a word list of its own. */
 export interface PackSummary {
   key: string;

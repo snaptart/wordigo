@@ -17,7 +17,9 @@ import type {
   VocabularyReport,
   BandRecord,
   Rank,
-  PackSummary
+  PackSummary,
+  Progress,
+  BoardPage
 } from '../types/index';
 
 const API_URL = import.meta.env.VITE_API_URL || '/api';
@@ -115,26 +117,50 @@ api.interceptors.response.use(undefined, async (error) => {
 /** Optional features that need an outside key. Off unless the server says they are set up. */
 export interface Features {
   passwordReset: boolean;
+  /** "Continue with Google" is offered */
+  googleSignIn: boolean;
+  /** The daily reminder can be switched on in Settings */
+  dailyReminder: boolean;
 }
 
-export const NO_FEATURES: Features = { passwordReset: false };
+export const NO_FEATURES: Features = { passwordReset: false, googleSignIn: false, dailyReminder: false };
 
-let featuresRequest: Promise<Features> | null = null;
+/** What a browser needs to use a feature that is on. Neither is a secret. */
+export interface PublicKeys {
+  googleClientId?: string;
+  pushPublicKey?: string;
+}
 
-/** Which optional features this deployment has switched on. Asked once per visit. */
-export const getFeatures = (): Promise<Features> => {
-  if (!featuresRequest) {
-    featuresRequest = api
+interface Config {
+  features: Features;
+  keys: PublicKeys;
+}
+
+let configRequest: Promise<Config> | null = null;
+
+/** What this deployment has switched on. Asked once per visit. */
+const getConfig = (): Promise<Config> => {
+  if (!configRequest) {
+    configRequest = api
       .get('/config')
-      .then(response => ({ ...NO_FEATURES, ...(response.data?.data?.features ?? {}) }))
+      .then(response => ({
+        features: { ...NO_FEATURES, ...(response.data?.data?.features ?? {}) },
+        keys: (response.data?.data?.keys ?? {}) as PublicKeys,
+      }))
       .catch(() => {
         // Could not ask: leave everything off, and ask again next time
-        featuresRequest = null;
-        return NO_FEATURES;
+        configRequest = null;
+        return { features: NO_FEATURES, keys: {} };
       });
   }
-  return featuresRequest;
+  return configRequest;
 };
+
+/** Which optional features this deployment has switched on. */
+export const getFeatures = (): Promise<Features> => getConfig().then(config => config.features);
+
+/** The public keys that go with them. */
+export const getPublicKeys = (): Promise<PublicKeys> => getConfig().then(config => config.keys);
 
 /**
  * The caller's open run in a mode, ready to carry on, or null if there is
@@ -159,6 +185,8 @@ export interface NewGameOptions extends DeviceGameOptions {
   durationSeconds?: number;
   /** Which pack, for a pack run */
   packKey?: string;
+  /** For a guest's review: the senses of the words their device has down as missed */
+  senseIds?: number[];
 }
 
 /** Start a game. The server attributes it to the logged-in user, if any. */
@@ -307,6 +335,26 @@ export const getPacks = async (): Promise<PackSummary[]> => {
   return response.data.data.packs ?? [];
 };
 
+// Progress, leaderboards and the reminder
+
+/** The logged-in player's personal bests and the days they played. */
+export const getProgress = async (): Promise<Progress> => {
+  const response = await api.get('/progress');
+  return response.data.data;
+};
+
+/** This week's leaderboard, or the all-time one. */
+export const getBoard = async (board: 'weekly' | 'all-time'): Promise<BoardPage> => {
+  const response = await api.get('/leaderboards', { params: { board } });
+  return response.data.data;
+};
+
+/** Tell the server this browser wants the daily reminder, or no longer does. */
+export const savePushSubscription = async (endpoint: string, wanted: boolean): Promise<void> => {
+  if (wanted) await api.post('/push/subscribe', { endpoint });
+  else await api.delete('/push/subscribe', { data: { endpoint } });
+};
+
 // The daily challenge
 
 /** Where the caller stands with today's challenge. */
@@ -351,6 +399,15 @@ export const logIn = async (credentials: { email: string; password: string; reme
 /** Create an account and log in to it. */
 export const signUp = async (account: { email: string; username: string; password: string; name?: string }): Promise<AuthResult> => {
   const response = await api.post('/auth/register', account);
+  return response.data.data;
+};
+
+/**
+ * Sign in, or sign up, with the signed statement Google gave the browser.
+ * The server checks it before trusting it.
+ */
+export const googleSignIn = async (credential: string): Promise<AuthResult> => {
+  const response = await api.post('/auth/google', { credential });
   return response.data.data;
 };
 

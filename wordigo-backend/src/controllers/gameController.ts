@@ -160,7 +160,7 @@ export async function start(req: Request, res: Response) {
 
     // Validate required fields
     // The daily challenge, placement and packs choose their own words, so they take no difficulty
-    const needsDifficulty = !['daily', 'placement', 'pack'].includes(req.body.mode);
+    const needsDifficulty = !['daily', 'placement', 'pack', 'review'].includes(req.body.mode);
 
     if ((needsDifficulty && (!difficulty || typeof difficulty !== 'string')) || !caller.sessionId) {
       return res.status(400).json({
@@ -182,6 +182,7 @@ export async function start(req: Request, res: Response) {
       startBand: req.body.startBand,
       durationSeconds: req.body.durationSeconds,
       packKey: req.body.packKey,
+      reviewSenseIds: req.body.senseIds,
     });
 
     res.json({

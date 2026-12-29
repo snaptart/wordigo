@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { useGame, hasNoHints, type GameMode } from '../hooks/useGame';
+import { useGame, hasNoHints, isPractice, type GameMode } from '../hooks/useGame';
 import { useAuth } from '../hooks/useAuth';
 import { useCountdown, formatClock } from '../hooks/useCountdown';
 import { getCurrentUser } from '../services/api';
@@ -46,6 +46,8 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
   const userId = user?.id;
   const isDaily = mode === 'daily';
   const isPlacement = mode === 'placement';
+  // Placement and review: no strikes to count
+  const practice = isPractice(mode);
   const noHints = hasNoHints(mode);
 
   const {
@@ -195,7 +197,7 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
   // tap cannot end a long run
   const handleEndRunClick = () => {
     const answered = wordNumber - 1 + (showResult ? 1 : 0);
-    if ((answered === 0 && !isDaily && !isPlacement) || isRunOver || timeIsUp) {
+    if ((answered === 0 && !isDaily && !practice) || isRunOver || timeIsUp) {
       void finishRun();
     } else {
       setConfirmingEnd(true);
@@ -287,7 +289,7 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
       <div className="error-container" role="alert">
         <p className="error-text">{error ?? "Couldn't start a game. Check your connection and try again."}</p>
         <button className="text-button is-primary" onClick={onLeave}>
-          {isDaily ? 'to the daily challenge' : 'back to the start'}
+          {isDaily ? 'to the daily challenge' : mode === 'review' ? 'back to your lexicon' : 'back to the start'}
         </button>
       </div>
     );
@@ -300,7 +302,9 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
     ? `end today's challenge with ${sessionScore} pts? there is no second go`
     : isPlacement
       ? 'skip the rest? your level will not be set'
-      : `end run and bank ${sessionScore} pts?`;
+      : practice
+        ? 'end this review?'
+        : `end run and bank ${sessionScore} pts?`;
   const riskOffer = currentWord.risk && !currentWord.risk.taken ? currentWord.risk : null;
 
   return (
@@ -319,7 +323,7 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
             </div>
           ) : (
             <button className="end-run-button" onClick={handleEndRunClick} disabled={isExiting}>
-              {isPlacement ? 'skip' : 'end run'}
+              {isPlacement ? 'skip' : practice ? 'end review' : 'end run'}
             </button>
           )}
         </div>
@@ -341,7 +345,7 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
                   {currentWord.risk && <span className="streak-note"> · risk ×{currentWord.risk.multiplier}</span>}
                   {streak > 1 && <span className="streak-note"> · {streak} in a row</span>}
                 </div>
-              ) : isPlacement ? (
+              ) : practice ? (
                 <div className="points-earned-header points-missed">not this one</div>
               ) : (
                 <div className="points-earned-header points-missed">
@@ -454,12 +458,12 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
         divulgeDisabled={divulgedEarly || selectedDefinition !== null || timeIsUp || !!riskOffer}
         onWinnow={noHints ? undefined : winnow}
         winnowDisabled={winnowedIndices.length >= 3 || selectedDefinition !== null || hintsRemaining === 0 || divulgedEarly || timeIsUp || !!riskOffer}
-        showStrikes={!isPlacement}
+        showStrikes={!practice}
       />
 
       {/* Shown once per device: what the score, the buttons and the dots mean.
           Not against the clock: the sprint and daily pages explain those first. */}
-      {!isTimed && !isPlacement && <GameHints isGuest={isGuest} />}
+      {!isTimed && !practice && <GameHints isGuest={isGuest} />}
     </div>
   );
 }

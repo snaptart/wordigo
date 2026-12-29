@@ -11,6 +11,7 @@ import * as wordLookupController from '../controllers/wordLookupController';
 import * as passwordResetController from '../controllers/passwordResetController';
 import * as dailyController from '../controllers/dailyController';
 import * as playerController from '../controllers/playerController';
+import * as engagementController from '../controllers/engagementController';
 import { requireAuth, optionalAuth } from '../middleware/auth';
 
 const router = Router();
@@ -22,6 +23,8 @@ router.post('/auth/refresh', authController.refresh);
 router.post('/auth/logout', authController.logout);
 router.post('/auth/forgot-password', passwordResetController.forgotPassword);
 router.post('/auth/reset-password', passwordResetController.resetPasswordWithToken);
+// Sign in with Google. Answers 404 until GOOGLE_CLIENT_ID is set.
+router.post('/auth/google', engagementController.google);
 
 // Which optional features (ones that need an outside key) are switched on
 router.get('/config', passwordResetController.getConfig);
@@ -64,6 +67,18 @@ router.get('/placement', optionalAuth, playerController.placementStatus);
 router.get('/ranks', playerController.ranks);
 // Packs and themed runs: games with a word list of their own, started with mode 'pack'
 router.get('/packs', playerController.packs);
+
+// Personal bests and the streak calendar (an account's own), and the weekly and all-time leaderboards
+router.get('/progress', requireAuth, engagementController.progress);
+router.get('/leaderboards', optionalAuth, engagementController.leaderboards);
+
+// The daily reminder: a browser opts in or out; a scheduled job sends it. 404 until the push keys are set.
+router.post('/push/subscribe', optionalAuth, engagementController.pushSubscribe);
+router.delete('/push/subscribe', optionalAuth, engagementController.pushSubscribe);
+router.post('/push/send-daily', engagementController.pushSendDaily);
+
+// Usage counts: what happened, never who did it
+router.post('/events', engagementController.event);
 
 // User preferences routes
 router.get('/preferences/categories', userPreferencesController.getCategories);
