@@ -3,6 +3,7 @@
    ============================================ */
 
 /* Import Design System */
+@import './styles/fonts.css';
 @import './styles/variables.css';
 @import './styles/components.css';
 @import './styles/utilities.css';
@@ -21,6 +22,9 @@
 html {
   overflow-x: hidden;
   width: 100%;
+  /* Keep room for the scrollbar whether or not the page is long enough to need one,
+     so a page that grows (or the next page being longer) does not nudge everything sideways */
+  scrollbar-gutter: stable;
 }
 
 body {

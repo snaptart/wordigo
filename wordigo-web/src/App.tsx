@@ -42,6 +42,7 @@ import ResetPassword from './components/ResetPassword';
  */
 function StartPage() {
   const [showLanding, setShowLanding] = useState(() => !hasSeenLanding());
+  const userId = useAuth().user?.id;
 
   if (showLanding) {
     return (
@@ -56,7 +57,8 @@ function StartPage() {
 
   return (
     <div className="app">
-      <StartScreen />
+      {/* Logging in or out here is a different player's start screen, begun afresh from what is remembered of theirs */}
+      <StartScreen key={userId ?? 'guest'} />
     </div>
   );
 }
