@@ -46,8 +46,8 @@ export interface PackDefinition {
   source?: string;
   licence?: string;
   /**
-   * Whether the pack is part of the paid plan. Nothing is locked while the
-   * plan gate is off (see config/features.ts); themes are free regardless.
+   * Whether the pack is one of the subscription's "themed lists". Nothing is
+   * locked while the plan gate is off (see game/plans.ts), which is the default.
    */
   premium?: boolean;
 }
@@ -61,6 +61,7 @@ export const THEME_PACKS: PackDefinition[] = [
     pos: 'noun',
     definition: 'words for kinds of nonsense: balderdash, bunkum and their many relations',
     roots: [{ lemma: 'nonsense', pos: 'n', definitionIncludes: 'convey no meaning' }],
+    premium: true,
   },
   {
     key: 'walking',
@@ -69,6 +70,7 @@ export const THEME_PACKS: PackDefinition[] = [
     pos: 'verb',
     definition: 'to go on foot, but not just anyhow: to amble, to totter, to traipse',
     roots: [{ lemma: 'walk', pos: 'v', definitionIncludes: 'use one\'s feet' }],
+    premium: true,
   },
   {
     key: 'talking',
@@ -80,6 +82,7 @@ export const THEME_PACKS: PackDefinition[] = [
       { lemma: 'talk', pos: 'v', definitionIncludes: 'exchange thoughts' },
       { lemma: 'talk', pos: 'v', definitionIncludes: 'express in speech' },
     ],
+    premium: true,
   },
   {
     key: 'winds',
@@ -88,6 +91,7 @@ export const THEME_PACKS: PackDefinition[] = [
     pos: 'plural noun',
     definition: 'air in motion, by the names sailors and poets gave it',
     roots: [{ lemma: 'wind', pos: 'n', definitionIncludes: 'air moving' }],
+    premium: true,
   },
 ];
 

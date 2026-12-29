@@ -34,6 +34,7 @@ export const MIGRATIONS = [
   'migrations/add_question_types.sql',
   'migrations/add_enthusiast_columns.sql',
   'migrations/add_stickiness_tables.sql',
+  'migrations/add_plans.sql',
 ];
 
 /** Split a migration file into statements, dropping comments and blank lines. */

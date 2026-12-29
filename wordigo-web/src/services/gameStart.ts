@@ -52,6 +52,8 @@ export interface OpenedGame {
    * or null for a game with no clock. For display: the server decides.
    */
   deadline: number | null;
+  /** The strikes that end the game: three, or four for one granted a spare */
+  strikeLimit: number;
 }
 
 /** Words asked for each time the queue runs low. */
@@ -115,6 +117,7 @@ export async function openGame(mode: string, userId?: number, options: GameOptio
       streak: open.streak,
       hintsRemaining: open.hintsRemaining,
       deadline: localDeadline(open.endsAt, open.serverNow),
+      strikeLimit: open.strikeLimit ?? 3,
     };
   }
 
@@ -156,6 +159,7 @@ export async function openGame(mode: string, userId?: number, options: GameOptio
     streak: 0,
     hintsRemaining: started.hintsRemaining ?? 0,
     deadline: localDeadline(started.endsAt, started.serverNow),
+    strikeLimit: 3,
   };
 }
 

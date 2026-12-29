@@ -13,6 +13,7 @@ import { signInWithGoogle, googleSignInConfigured } from '../services/googleAuth
 import { GoogleTokenError } from '../auth/googleToken';
 import { pushConfigured, isPushEndpoint, subscribe, unsubscribe, sendReminders } from '../services/pushService';
 import { env } from '../config/features';
+import { requireAccess, PlanRequiredError } from '../services/planService';
 
 function fail(res: Response, error: unknown, message: string) {
   console.error(`${message}:`, error);
@@ -25,8 +26,13 @@ function fail(res: Response, error: unknown, message: string) {
  */
 export async function progress(req: Request, res: Response) {
   try {
+    // Part of the subscription, if the plan gate is ever switched on
+    await requireAccess('full_stats', req.user!.userId);
     res.json({ success: true, data: await getProgress(req.user!.userId) });
   } catch (error) {
+    if (error instanceof PlanRequiredError) {
+      return res.status(error.status).json({ success: false, error: error.message });
+    }
     fail(res, error, 'Failed to load progress');
   }
 }

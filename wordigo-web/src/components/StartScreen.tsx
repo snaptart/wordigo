@@ -155,11 +155,12 @@ const StartScreen: React.FC = () => {
               <button
                 key={pack.key}
                 className="themed-run"
-                onClick={() => navigate('/play/pack', { state: { options: { packKey: pack.key } } })}
+                // A pack that needs a subscription leads to the plan page instead. (None does while the plan gate is off.)
+                onClick={() => (pack.locked ? navigate('/plan') : navigate('/play/pack', { state: { options: { packKey: pack.key } } }))}
               >
                 <span className="mode-word themed-run-word">{pack.headword}</span>
                 <span className="mode-pos">{pack.pos}</span>
-                <span className="mode-metadata">[{pack.words} WORDS]</span>
+                <span className="mode-metadata">[{pack.words} WORDS{pack.locked ? '; WITH A SUBSCRIPTION' : ''}]</span>
                 <span className="mode-definition">: {pack.definition}</span>
               </button>
             ))}

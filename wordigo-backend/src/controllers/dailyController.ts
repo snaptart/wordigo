@@ -10,6 +10,7 @@ import { Request, Response } from 'express';
 import { getDailyStatus, getLeaderboard, DailyError } from '../services/dailyService';
 import { settleExpiredGames } from '../services/gameService';
 import { isDateKey, utcDateKey } from '../game/daily';
+import { requireAccess, PlanRequiredError } from '../services/planService';
 
 /** The caller: an account (from a verified token), or a guest device's session id. */
 function playerOf(req: Request): { userId?: number; sessionId?: string } {
@@ -21,7 +22,7 @@ function playerOf(req: Request): { userId?: number; sessionId?: string } {
 }
 
 function sendError(res: Response, error: unknown, fallbackMessage: string) {
-  if (error instanceof DailyError) {
+  if (error instanceof DailyError || error instanceof PlanRequiredError) {
     return res.status(error.status).json({ success: false, error: error.message });
   }
 
@@ -61,6 +62,9 @@ export async function leaderboard(req: Request, res: Response) {
     if (!isDateKey(date) || date > today) {
       return res.status(400).json({ success: false, error: 'date must be a day up to today, as YYYY-MM-DD' });
     }
+
+    // An earlier day's board is the daily archive: part of the subscription, if the plan gate is ever switched on
+    if (date < today) await requireAccess('daily_archive', req.user?.userId);
 
     // Games left open past their time still count: close them before reading the board
     await settleExpiredGames({ dailyDateKey: date });

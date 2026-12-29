@@ -48,6 +48,8 @@ import { answerSequence } from './dailyService';
 import { findPack, MIN_PACK_WORDS, PACK_RUN_LENGTH } from '../packs';
 import { getPackSenseIds } from './packService';
 import { getLexicon } from './lexiconService';
+import { requireAccess, spendHintCredit, refundHintCredit } from './planService';
+import { getFeatures } from '../config/features';
 import {
   QUESTION_TYPE_DEFINITION,
   QUESTION_TYPE_WORD,
@@ -1106,6 +1108,11 @@ async function startPackGame(params: StartGameParams): Promise<StartGameResult> 
     throw new GameError(400, 'There is no such pack');
   }
 
+  if (pack.premium) {
+    // Themed lists are one of the subscription's features, if the plan gate is ever switched on
+    await requireAccess('themed_lists', (await existingAccountId(params.userId)) ?? undefined);
+  }
+
   const senseIds = await getPackSenseIds(pack.key);
   if (senseIds.length < MIN_PACK_WORDS) {
     throw new GameError(503, 'That pack is not available right now.');
@@ -1128,6 +1135,9 @@ async function startPackGame(params: StartGameParams): Promise<StartGameResult> 
 async function startReviewGame(params: StartGameParams): Promise<StartGameResult> {
   const userId = await existingAccountId(params.userId);
 
+  // Review is one of the subscription's features, if the plan gate is ever switched on
+  await requireAccess('review', userId ?? undefined);
+
   let senseIds: number[];
   if (userId) {
     const lexicon = await getLexicon(userId, { filter: 'missed', limit: 100 });
@@ -1148,6 +1158,71 @@ async function startReviewGame(params: StartGameParams): Promise<StartGameResult
   }
 
   return startFixedGame(params, { mode: 'review', label: 'review', questions, hints: false });
+}
+
+/**
+ * The sponsor slot's reward: one spare strike for a game.
+ *
+ * Offered when a player in an endless run is one strike from the end and has
+ * looked at the sponsor's line. It can be had once per game, and only while
+ * the slot is switched on (see config/features.ts); the game then ends on a
+ * fourth strike instead of the third.
+ */
+export async function grantExtraStrike(params: { gameId: number }, caller: GameCaller): Promise<{ strikeLimit: number }> {
+  if (!getFeatures().rewardedStrike) {
+    throw new GameError(404, 'There is no spare strike on offer');
+  }
+
+  const game = await prisma.wordigo_games.findUnique({ where: { id: params.gameId } });
+  if (!game) throw new GameError(404, 'Game not found');
+  assertGameAccess(game, caller);
+
+  if (game.gameStatus !== 'in_progress') throw new GameError(409, 'This game is already finished');
+  if (game.mode !== 'endless') throw new GameError(409, 'A spare strike is for endless runs');
+  if (game.extra_strikes > 0) throw new GameError(409, 'This run has had its spare strike');
+  if (strikesOf(game) !== MAX_STRIKES - 1) throw new GameError(409, 'A spare strike is offered when you are one strike from the end');
+
+  // Only if it has not been granted in the meantime
+  const granted = await prisma.wordigo_games.updateMany({
+    where: { id: game.id, gameStatus: 'in_progress', extra_strikes: 0 },
+    data: { extra_strikes: 1 },
+  });
+  if (granted.count === 0) throw new GameError(409, 'This run has had its spare strike');
+
+  return { strikeLimit: MAX_STRIKES + 1 };
+}
+
+/**
+ * Spend a hint credit (bought in a hint pack) to put one hint back in hand.
+ * For accounts, in games that have hints, and only when the hand is not full.
+ */
+export async function useHintCredit(params: { gameId: number }, caller: GameCaller): Promise<{ hintsRemaining: number; hintCredits: number }> {
+  const game = await prisma.wordigo_games.findUnique({ where: { id: params.gameId } });
+  if (!game) throw new GameError(404, 'Game not found');
+  assertGameAccess(game, caller);
+
+  if (!game.userID) throw new GameError(403, 'Hint credits belong to an account');
+  if (game.gameStatus !== 'in_progress') throw new GameError(409, 'This game is already finished');
+  if (hasNoHints(game.mode)) throw new GameError(409, 'This game has no hints');
+  if (isTimeUp(game.ends_at, new Date())) throw new GameError(409, 'Time is up');
+  if (game.hints_remaining >= MAX_HINTS) throw new GameError(409, 'You already hold all the hints a game allows');
+
+  const creditsLeft = await spendHintCredit(game.userID);
+  if (creditsLeft === null) throw new GameError(409, 'You have no hint credits');
+
+  try {
+    const updated = await prisma.wordigo_games.update({
+      where: { id: game.id, gameStatus: 'in_progress', hints_remaining: { lt: MAX_HINTS } },
+      data: { hints_remaining: { increment: 1 } },
+      select: { hints_remaining: true },
+    });
+    return { hintsRemaining: updated.hints_remaining, hintCredits: creditsLeft };
+  } catch (error) {
+    // The hint could not be added after all: the credit goes back
+    await refundHintCredit(game.userID);
+    if (isRecordNotFound(error)) throw new GameError(409, 'That hint could not be added. Your credit was not used.');
+    throw error;
+  }
 }
 
 /**
@@ -1315,6 +1390,8 @@ export interface ResumableGame {
   serverNow: string;
   /** For a pack: which one */
   packKey: string | null;
+  /** The strikes that end this game: three, or four with a spare */
+  strikeLimit: number;
   /** The words issued and not yet answered, in the order to ask them */
   words: ResumedWord[];
 }
@@ -1370,6 +1447,7 @@ export async function getCurrentGame(caller: GameCaller, mode: string): Promise<
     endsAt: game.ends_at ? game.ends_at.toISOString() : null,
     serverNow: new Date().toISOString(),
     packKey: game.pack_key,
+    strikeLimit: strikeLimitOf(game),
     words: await rebuildClientWords(waiting),
   };
 }
@@ -1514,8 +1592,13 @@ type LoadedGame = Awaited<ReturnType<typeof loadGameAndWord>>['game'];
 type LoadedWord = NonNullable<Awaited<ReturnType<typeof loadGameAndWord>>['record']>;
 
 /** Wrong answers so far. Every answered word is either right or a strike. */
-function strikesOf(game: { wordsCompleted: number; correctWords: number }): number {
-  return Math.min(Math.max(0, game.wordsCompleted - game.correctWords), MAX_STRIKES);
+function strikesOf(game: { wordsCompleted: number; correctWords: number; extra_strikes?: number | null }): number {
+  return Math.min(Math.max(0, game.wordsCompleted - game.correctWords), strikeLimitOf(game));
+}
+
+/** The strikes that end a game: three, or four for a game granted a spare one. */
+function strikeLimitOf(game: { extra_strikes?: number | null }): number {
+  return MAX_STRIKES + Math.max(0, game.extra_strikes ?? 0);
 }
 
 interface SubmitWordAnswerParams extends WordRequest {
@@ -1669,6 +1752,7 @@ export async function submitWordAnswer(
     outcome = applyAnswer(
       {
         strikes: strikesOf(game),
+        strikeLimit: strikeLimitOf(game),
         hintsRemaining: game.hints_remaining || 0,
         // Hints are earned back by players with an account, but never in the
         // daily challenge: everyone plays that on the same terms
@@ -1802,7 +1886,7 @@ async function replayAnswer(game: LoadedGame, record: LoadedWord): Promise<Submi
     strikes,
     gameOver: finished,
     reason: !finished ? undefined
-      : strikes >= MAX_STRIKES ? 'strikes'
+      : strikes >= strikeLimitOf(game) ? 'strikes'
       : game.failReason === 'timeout' ? 'timeout'
       : undefined,
     pointsEarned: record.points_earned,

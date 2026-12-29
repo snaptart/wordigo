@@ -12,6 +12,7 @@
 
 import prisma from '../utils/prisma';
 import { ALL_PACKS, MIN_PACK_WORDS, PACK_RUN_LENGTH, PackDefinition, findPack } from '../packs';
+import { canUse } from './planService';
 
 /** How deep under a concept to look. WordNet's trees are rarely deeper. */
 const MAX_DEPTH = 8;
@@ -104,11 +105,15 @@ export interface PackSummary {
   runLength: number;
   source?: string;
   licence?: string;
+  /** One of the subscription's themed lists */
   premium: boolean;
+  /** The caller cannot start it: it needs a subscription they do not have. Never true while the plan gate is off. */
+  locked: boolean;
 }
 
 /** The packs that can be played: those with enough words in the bank. */
-export async function listPacks(): Promise<PackSummary[]> {
+export async function listPacks(userId?: number): Promise<PackSummary[]> {
+  const mayUsePremium = await canUse('themed_lists', userId);
   const summaries = await Promise.all(ALL_PACKS.map(async (pack): Promise<PackSummary | null> => {
     const senseIds = await getPackSenseIds(pack.key).catch(() => []);
     if (senseIds.length < MIN_PACK_WORDS) return null;
@@ -124,6 +129,7 @@ export async function listPacks(): Promise<PackSummary[]> {
       source: pack.source,
       licence: pack.licence,
       premium: pack.premium ?? false,
+      locked: !!pack.premium && !mayUsePremium,
     };
   }));
 

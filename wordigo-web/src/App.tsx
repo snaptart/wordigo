@@ -23,6 +23,8 @@ import Lexicon from './components/Lexicon';
 import Placement from './components/Placement';
 import Progress from './components/Progress';
 import Leaderboards from './components/Leaderboards';
+import Plan from './components/Plan';
+import { Classes, ClassView } from './components/Classes';
 import GameHistory from './components/GameHistory';
 import Profile from './components/Profile';
 import Settings from './components/Settings';
@@ -199,6 +201,9 @@ function App() {
             <Route path="placement" element={<Placement />} />
             <Route path="progress" element={<Progress />} />
             <Route path="leaderboards" element={<Leaderboards />} />
+            <Route path="plan" element={<AccountOnly><Plan /></AccountOnly>} />
+            <Route path="classes" element={<AccountOnly><Classes /></AccountOnly>} />
+            <Route path="classes/:id" element={<AccountOnly><ClassView /></AccountOnly>} />
             <Route path="lookup" element={<WordLookup />} />
             <Route path="help" element={<Help />} />
             <Route path="about" element={<About />} />

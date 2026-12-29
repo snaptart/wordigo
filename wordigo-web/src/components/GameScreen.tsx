@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react';
 import { useGame, hasNoHints, isPractice, type GameMode } from '../hooks/useGame';
 import { useAuth } from '../hooks/useAuth';
 import { useCountdown, formatClock } from '../hooks/useCountdown';
+import { useFeatures, useSponsor } from '../hooks/useFeatures';
 import { getCurrentUser } from '../services/api';
 import type { GameOptions } from '../services/gameStart';
 import type { CompleteGameResponse } from '../types/index';
@@ -20,8 +21,6 @@ interface GameScreenProps {
   /** Leave without results: nothing was played, or the game could not start */
   onLeave: () => void;
 }
-
-const MAX_STRIKES = 3;
 
 // Against the clock the game moves on by itself after an answer: long enough
 // to see whether it was right, and a little longer to take in the right
@@ -78,7 +77,15 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
     endRun,
     timeUp,
     settleRisk,
+    strikeLimit,
+    takeSpareStrike,
+    hintCredits,
+    useHintCredit: spendHintCredit,
   } = useGame();
+
+  // The sponsor slot: one line of text and, beside it, the offer of a spare strike. Off unless the server has both.
+  const features = useFeatures();
+  const sponsor = useSponsor();
 
   const [allTimeScore, setAllTimeScore] = useState<number>(0);
   const [isExiting, setIsExiting] = useState(false);
@@ -349,7 +356,7 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
                 <div className="points-earned-header points-missed">not this one</div>
               ) : (
                 <div className="points-earned-header points-missed">
-                  strike {strikes} of {MAX_STRIKES}
+                  strike {strikes} of {strikeLimit}
                 </div>
               )
             )}
@@ -447,8 +454,29 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
         )}
       </div>
 
+      {/* What a game can be given: the sponsor slot's spare strike (when one strike from the end), and a bought hint */}
+      {!riskOffer && !isRunOver && !timeIsUp && (
+        <div className="game-extras">
+          {features.rewardedStrike && sponsor && mode === 'endless' && strikes === strikeLimit - 1 && strikeLimit === 3 && (
+            <aside className="sponsor-slot" aria-label="From our sponsor">
+              <span className="sponsor-label">sponsor</span>
+              {sponsor.url
+                ? <a href={sponsor.url} target="_blank" rel="noopener noreferrer sponsored">{sponsor.text}</a>
+                : <span>{sponsor.text}</span>}
+              <button className="text-button is-primary" onClick={() => void takeSpareStrike()}>take a spare strike</button>
+            </aside>
+          )}
+          {!noHints && !isGuest && hintsRemaining === 0 && hintCredits > 0 && selectedDefinition === null && (
+            <button className="text-button" onClick={() => void spendHintCredit()}>
+              use a hint credit ({hintCredits} left)
+            </button>
+          )}
+        </div>
+      )}
+
       <StrikeCounter
         strikes={strikes}
+        strikeLimit={strikeLimit}
         hintsRemaining={hintsRemaining}
         currentWord={wordNumber}
         totalWords={totalWords ?? undefined}

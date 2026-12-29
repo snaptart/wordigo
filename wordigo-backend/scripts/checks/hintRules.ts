@@ -127,7 +127,15 @@ run(async () => {
   const q7 = await questionRecord(w7.historyId);
   const scoreBefore = answer.sessionScore;
   const entries = await divulgeWord({ gameId, historyId: w7.historyId }, me);
-  check('divulge names the word at the right position', entries.options[q7.correctIndex].word.toLowerCase() === w7.word.toLowerCase(), { entry: entries.options[q7.correctIndex].word, word: w7.word });
+  // The right pick is the word itself in a classic question, the word the definition belongs to in
+  // "which word is this?", and another word in "opposite" and "not a meaning"
+  const rightEntry = entries.options[q7.correctIndex];
+  const namesRightPick = w7.type === 'word'
+    ? rightEntry.definition === w7.prompt
+    : w7.type === 'definition'
+      ? rightEntry.word.toLowerCase() === w7.word.toLowerCase()
+      : rightEntry.word.toLowerCase() !== w7.word.toLowerCase();
+  check('divulge names the right pick at the right position', namesRightPick && rightEntry.strategy === 'correct', { entry: rightEntry.word, word: w7.word, type: w7.type });
   answer = await submitWordAnswer({ gameId, historyId: w7.historyId, selectedIndex: q7.correctIndex }, me);
   check('divulged word scores nothing and ends the streak', answer.correct && answer.pointsEarned === 0 && answer.sessionScore === scoreBefore && answer.streak === 0, answer);
 

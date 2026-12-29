@@ -8,6 +8,14 @@
  *   Password reset     RESEND_API_KEY, EMAIL_FROM   (and APP_URL for the link)
  *   Google sign-in     GOOGLE_CLIENT_ID
  *   Daily reminder     VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY   (and CRON_SECRET for the daily send)
+ *   Payments           STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, and a price id
+ *                      (STRIPE_PRICE_SUBSCRIPTION and/or STRIPE_PRICE_HINTS)
+ *   Sponsor line       SPONSOR_LINE   (and SPONSOR_URL to make it a link)
+ *   Spare strike       REWARDED_STRIKE=on, with a sponsor line to show
+ *
+ * One switch is not a feature but a decision: PLAN_GATE=on makes the
+ * subscription's features need a subscription. It is off by default, and
+ * while it is off everything is free (see game/plans.ts).
  */
 
 /** Trimmed value of an environment variable, or '' if it is not set. */
@@ -43,6 +51,28 @@ export interface Features {
   googleSignIn: boolean;
   /** The daily reminder can be switched on in Settings */
   dailyReminder: boolean;
+  /** There is something to buy: checkout is set up */
+  payments: boolean;
+  /** One line from a sponsor is shown with results */
+  sponsorLine: boolean;
+  /** A spare strike is offered, once a game, beside the sponsor's line */
+  rewardedStrike: boolean;
+}
+
+/** The sponsor's line: plain text, with an optional link. There is no ad network and no script: just this. */
+export interface Sponsor {
+  text: string;
+  url?: string;
+}
+
+const MAX_SPONSOR_LINE = 140;
+
+export function getSponsor(): Sponsor | undefined {
+  const text = env('SPONSOR_LINE').slice(0, MAX_SPONSOR_LINE);
+  if (!text) return undefined;
+
+  const url = env('SPONSOR_URL');
+  return { text, url: /^https:\/\//.test(url) ? url : undefined };
 }
 
 /**
@@ -52,12 +82,15 @@ export interface Features {
 export interface PublicKeys {
   googleClientId?: string;
   pushPublicKey?: string;
+  /** Not a key, but public in the same way: the sponsor's line, when there is one */
+  sponsor?: Sponsor;
 }
 
 export function getPublicKeys(): PublicKeys {
   return {
     googleClientId: env('GOOGLE_CLIENT_ID') || undefined,
     pushPublicKey: env('VAPID_PUBLIC_KEY') && env('VAPID_PRIVATE_KEY') ? env('VAPID_PUBLIC_KEY') : undefined,
+    sponsor: getSponsor(),
   };
 }
 
@@ -67,5 +100,9 @@ export function getFeatures(): Features {
     passwordReset: emailConfigured() || emailLoggedInDevelopment(),
     googleSignIn: env('GOOGLE_CLIENT_ID') !== '',
     dailyReminder: env('VAPID_PUBLIC_KEY') !== '' && env('VAPID_PRIVATE_KEY') !== '',
+    payments: env('STRIPE_SECRET_KEY') !== '' && env('STRIPE_WEBHOOK_SECRET') !== ''
+      && (env('STRIPE_PRICE_SUBSCRIPTION') !== '' || env('STRIPE_PRICE_HINTS') !== ''),
+    sponsorLine: getSponsor() !== undefined,
+    rewardedStrike: env('REWARDED_STRIKE').toLowerCase() === 'on' && getSponsor() !== undefined,
   };
 }

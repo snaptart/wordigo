@@ -183,7 +183,7 @@ run(async () => {
   const packs: any[] = r.data?.packs ?? [];
   note(packs.map(pack => `${pack.key} ${pack.words}`).join(', '));
   check('there are at least three themed runs, each with enough words', r.status === 200 && packs.filter(pack => pack.kind === 'theme' && pack.words >= 10).length >= 3, packs.length);
-  check('none is locked', packs.every(pack => pack.premium === false));
+  check('none is locked', packs.every(pack => pack.locked === false));
 
   const chosen = packs[0];
   const pack = await post('/game/start', { mode: 'pack', packKey: chosen.key, sessionId: packSession }, packSession);

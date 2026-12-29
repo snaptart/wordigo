@@ -226,6 +226,48 @@
   white-space: nowrap;
 }
 
+/* What a game can be given: the sponsor's line with its spare strike, a bought hint */
+.game-extras {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: 0 var(--spacing-4) var(--spacing-20);
+  text-align: center;
+}
+
+.game-extras:empty {
+  display: none;
+}
+
+/* One line from a sponsor: text, never a script */
+.sponsor-slot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-2);
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+  color: var(--color-text-secondary);
+}
+
+.sponsor-slot a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.sponsor-label {
+  font-size: var(--font-size-sm);
+  font-style: italic;
+  color: var(--color-text-tertiary);
+}
+
+.sponsor-label::after {
+  content: ':';
+}
+
 /* A risk word on offer: set like an entry, with the two choices beneath */
 .risk-offer {
   text-align: center;

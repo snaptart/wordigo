@@ -298,6 +298,41 @@ a.text-button {
   border-bottom-style: dotted;
 }
 
+/* A short list inside an entry (what a plan covers, the classes a player has) */
+.plan-features,
+.class-list {
+  list-style: none;
+  margin: var(--spacing-3) 0 0;
+  padding: 0;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+  line-height: 1.5;
+  color: var(--color-text-primary);
+}
+
+.plan-features li {
+  padding: var(--spacing-1) 0;
+}
+
+.class-list li {
+  padding: var(--spacing-2) 0;
+  border-bottom: var(--border-width-thin) solid var(--color-rule);
+}
+
+.class-list li:last-child {
+  border-bottom: none;
+}
+
+.class-list .text-button {
+  margin-left: calc(-1 * var(--spacing-3));
+}
+
+.class-name {
+  font-family: var(--font-secondary);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-black);
+}
+
 /* ==================== STATUS ==================== */
 
 /* "saved", "loading...", errors: a line of italic text, never a coloured box */

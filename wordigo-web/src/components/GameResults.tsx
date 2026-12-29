@@ -4,6 +4,7 @@ import { track } from '../services/analytics';
 import ShareResult from './ShareResult';
 import { useAuth } from '../hooks/useAuth';
 import { useStanding } from '../hooks/useRanks';
+import { useFeatures, useSponsor } from '../hooks/useFeatures';
 import { QUESTION_TYPE_WORD, QUESTION_TYPE_NOT_MEANING, QUESTION_TYPE_ANTONYM } from '../game/questionTypes';
 import './GameResults.css';
 
@@ -102,6 +103,9 @@ function MissedNote({ missed }: { missed: MissedWord }) {
 function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderboard, onContinue, offerSignUp, onDone }: GameResultsProps) {
   const { user } = useAuth();
   const standing = useStanding(results.totalPointsAllTime);
+  // One line from a sponsor, if the server has one: text and an optional link, no script
+  const features = useFeatures();
+  const sponsor = useSponsor();
 
   // Accuracy is out of the words the player actually answered, not the words
   // that happened to be loaded for the game
@@ -248,6 +252,14 @@ function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderbo
             )}
             <button className="text-button" onClick={onDone}>back to the start</button>
           </div>
+          {features.sponsorLine && sponsor && (
+            <span className="entry-note">
+              sponsor:{' '}
+              {sponsor.url
+                ? <a href={sponsor.url} target="_blank" rel="noopener noreferrer sponsored">{sponsor.text}</a>
+                : sponsor.text}
+            </span>
+          )}
         </section>
       </main>
     </div>

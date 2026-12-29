@@ -19,7 +19,12 @@ app.use(cors({
     : true,
   credentials: true,
 }));
-app.use(express.json());
+// The raw bytes are kept too: a payment webhook's signature is over the body exactly as it was sent
+app.use(express.json({
+  verify: (req, _res, buffer) => {
+    (req as unknown as { rawBody?: Buffer }).rawBody = buffer;
+  },
+}));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 

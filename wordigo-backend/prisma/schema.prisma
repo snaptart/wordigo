@@ -438,6 +438,8 @@ model wordigo_games {
   challenge_date  DateTime? @db.Date
   // Added by migrations/add_enthusiast_columns.sql
   pack_key        String?   @db.VarChar(40)
+  // Added by migrations/add_plans.sql: a spare strike from the sponsor slot (0 or 1)
+  extra_strikes   Int       @default(0) @db.SmallInt
   users           users?    @relation(fields: [userID], references: [id])
 
   @@index([createdAt], map: "wordigo_games_created_at_idx")

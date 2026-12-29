@@ -1,7 +1,17 @@
 import { useState, useCallback, useRef } from 'react';
 import { GameSession } from '../game/GameSession';
 import type { AnswerResult } from '../game/GameSession';
-import { fetchNextBatch, winnowWord, divulgeWord, decideRisk, isGameFinishedError, errorMessage } from '../services/api';
+import {
+  fetchNextBatch,
+  winnowWord,
+  divulgeWord,
+  decideRisk,
+  takeExtraStrike,
+  spendHintCredit,
+  getPlan,
+  isGameFinishedError,
+  errorMessage,
+} from '../services/api';
 import { recordWord } from '../services/lexicon';
 import { track } from '../services/analytics';
 import { takeGame, BATCH_SIZE, type GameOptions } from '../services/gameStart';
@@ -70,6 +80,14 @@ interface UseGameResult {
   timeUp: () => Promise<CompleteGameResponse | null>;
   /** A risk word is on offer: take it (its question appears) or pass (it is gone, at no cost) */
   settleRisk: (accept: boolean) => Promise<void>;
+  /** The strikes that end this game: three, or four once a spare has been taken */
+  strikeLimit: number;
+  /** Take the sponsor slot's spare strike (once a game) */
+  takeSpareStrike: () => Promise<void>;
+  /** Hint credits the account holds (bought in a hint pack); 0 for guests */
+  hintCredits: number;
+  /** Spend one to put a hint back in hand */
+  useHintCredit: () => Promise<void>;
 }
 
 /**
@@ -91,6 +109,9 @@ export function useGame(): UseGameResult {
   const [error, setError] = useState<string | null>(null);
   const [answerError, setAnswerError] = useState<string | null>(null);
   const [deadline, setDeadline] = useState<number | null>(null);
+  const [strikeLimit, setStrikeLimit] = useState(MAX_STRIKES);
+  const strikeLimitRef = useRef(MAX_STRIKES);
+  const [hintCredits, setHintCredits] = useState(0);
   // Bumped when a risk word is taken or passed, so the screen shows what replaced it
   const [, setRiskSettled] = useState(0);
 
@@ -194,6 +215,13 @@ export function useGame(): UseGameResult {
       setSessionScore(opened.sessionScore);
       setStreak(opened.streak);
       setDeadline(opened.deadline);
+      setStrikeLimit(opened.strikeLimit);
+      strikeLimitRef.current = opened.strikeLimit;
+
+      // An account may hold hint credits to spend when a game's own hints run out
+      if (userId && !hasNoHints(mode)) {
+        void getPlan().then(plan => setHintCredits(plan.hintCredits)).catch(() => undefined);
+      }
 
       setSession(game);
       showWord(game);
@@ -310,7 +338,7 @@ export function useGame(): UseGameResult {
   }, [session, selectedDefinition, optionDetails, divulgedEarly, loadEntries, fetchMoreWords]);
 
   const nextWord = useCallback(() => {
-    if (!session || session.isOver || (session.strikes >= MAX_STRIKES && !noStrikeOut.current)) return;
+    if (!session || session.isOver || (session.strikes >= strikeLimitRef.current && !noStrikeOut.current)) return;
 
     if (session.wordsWaiting === 0) {
       // The refill has not arrived yet (slow connection): stay on this word
@@ -434,6 +462,34 @@ export function useGame(): UseGameResult {
     }
   }, [session, showWord, fetchMoreWords]);
 
+  /** The sponsor slot's reward: this game now ends on a fourth strike. */
+  const takeSpareStrike = useCallback(async () => {
+    if (!session) return;
+    try {
+      const limit = await takeExtraStrike(session.id);
+      strikeLimitRef.current = limit;
+      setStrikeLimit(limit);
+    } catch (err) {
+      console.error('Failed to take the spare strike:', err);
+    }
+  }, [session]);
+
+  /** Spend a hint credit: one hint back in hand. */
+  const useHintCredit = useCallback(async () => {
+    if (!session || hintInFlight.current) return;
+
+    hintInFlight.current = true;
+    try {
+      const result = await spendHintCredit(session.id);
+      setHintsRemaining(result.hintsRemaining);
+      setHintCredits(result.hintCredits);
+    } catch (err) {
+      console.error('Failed to spend a hint credit:', err);
+    } finally {
+      hintInFlight.current = false;
+    }
+  }, [session]);
+
   return {
     currentWord: session?.currentWord ?? null,
     wordNumber: answeredBefore + position + 1,
@@ -452,7 +508,7 @@ export function useGame(): UseGameResult {
     winnowedIndices,
     optionDetails,
     divulgedEarly,
-    isRunOver: (strikes >= MAX_STRIKES && !noStrikeOut.current) || (session?.isOver ?? false),
+    isRunOver: (strikes >= strikeLimit && !noStrikeOut.current) || (session?.isOver ?? false),
     deadline,
     begin,
     selectDefinition,
@@ -462,5 +518,9 @@ export function useGame(): UseGameResult {
     endRun,
     timeUp,
     settleRisk,
+    strikeLimit,
+    takeSpareStrike,
+    hintCredits,
+    useHintCredit,
   };
 }
