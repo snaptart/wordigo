@@ -29,19 +29,30 @@ export interface PreloadedWord {
   /** The four definitions, in the order to show them. Referred to by position (0-3). */
   definitions: string[];
   timer: number;
+  /** The word's difficulty band (1-5): what a right answer is scored at */
+  band?: number;
 }
 
-/** The dictionary entry behind one definition, shown by "divulge". */
+/**
+ * The dictionary entry behind one definition. Shown once the word has been
+ * answered, or before that by "divulge" (which costs the word's points).
+ */
 export interface OptionDetail {
   word: string;
   pos?: string;
   posName?: string;
   ipa?: string;
   syllables?: string[];
+  /** The word with its syllable breaks marked, e.g. "a·ban·don" */
+  formattedSyllables?: string;
   simpleCategory?: string | null;
   strategy?: string;
   difficultyBand?: number | null;
   overallDifficultyScore?: number | null;
+  /** Example sentences. Only on the word the question asked about. */
+  examples?: string[];
+  /** Other words with the same meaning. Only on the word the question asked about. */
+  synonyms?: string[];
 }
 
 export interface StartGameResponse {
@@ -51,6 +62,8 @@ export interface StartGameResponse {
   timeLimit: number;
   timerEnabled: boolean;
   hintsRemaining: number;     // Hints the player starts with (0 for guests)
+  band?: number;              // The band the first words are drawn from
+  adaptive?: boolean;         // Whether the band follows the player's answers
   words: PreloadedWord[];
 }
 
@@ -64,6 +77,9 @@ export interface SubmitWordResponse {
   pointsEarned: number;       // Points earned for this word
   hintsRemaining: number;     // Updated hint count after this answer
   sessionScore: number;       // Running total score for the game
+  streak?: number;            // Right answers in a row, after this one
+  band?: number;              // The band the game is drawing words from now
+  bandChanged?: boolean;      // Adaptive difficulty moved with this answer
   gameResults?: CompleteGameResponse; // Present when this answer ended the game
 }
 
@@ -86,7 +102,18 @@ export interface CompleteGameResponse {
   totalWords: number;            // Words issued for the game (answered or not)
   strikes: number;
   reason: CompleteReason;
+  bestStreak?: number;           // Longest run of right answers in the game
+  missedWords?: MissedWord[];    // What the player got wrong, in the order they met it
   totalPointsAllTime?: number;   // Only for logged-in users
+}
+
+/** A word the player got wrong, with what it means and what they took it for. */
+export interface MissedWord {
+  word: string;
+  posName?: string;
+  definition: string;
+  chosenDefinition?: string;
+  chosenWord?: string;
 }
 
 export interface FetchNextBatchResponse {

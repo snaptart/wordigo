@@ -414,6 +414,13 @@ model wordigo_games {
   timerEnabled    Boolean   @default(true) @map("timer_enabled")
   hints_remaining Int       @default(3)
   session_score   Int       @default(0)
+  // Added by migrations/add_gameplay_columns.sql
+  current_streak  Int       @default(0)
+  best_streak     Int       @default(0)
+  band            Int?      @db.SmallInt
+  adaptive        Boolean   @default(false)
+  window_answers  Int       @default(0) @db.SmallInt
+  window_correct  Int       @default(0) @db.SmallInt
   users           users?    @relation(fields: [userID], references: [id])
 
   @@index([createdAt], map: "wordigo_games_created_at_idx")
@@ -441,6 +448,9 @@ model wordigo_history {
   hints_used       Int      @default(0)
   points_earned    Int      @default(0)
   divulged         Boolean  @default(false)
+  // Added by migrations/add_gameplay_columns.sql
+  band             Int?      @db.SmallInt
+  answeredAt       DateTime? @map("answered_at") @db.Timestamp(6)
   falseSense       senses   @relation("wordigo_history_senseid_falseTosenses", fields: [senseidFalse], references: [senseid])
   correctSense     senses   @relation("wordigo_history_senseidTosenses", fields: [senseid], references: [senseid])
   selectedSense    senses?  @relation("wordigo_history_senseid_selectedTosenses", fields: [senseidSelected], references: [senseid])

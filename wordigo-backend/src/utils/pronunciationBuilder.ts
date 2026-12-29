@@ -1,17 +1,13 @@
 /**
  * Builds the pronunciation block shown beside a word from whatever data is
  * available for it. Pure: the caller supplies the lookups.
+ *
+ * The syllables are always pieces of the word's spelling ("a·ban·don"), never
+ * of its phonetic transcription. Pronunciation data is only used to know how
+ * many there are.
  */
 
-import {
-  parseSyllablesFromIPA,
-  formatSyllablesForDisplay,
-  getSyllableCountAlgorithmic
-} from './pronunciationUtils';
-import {
-  syllabifyEnglishWord,
-  formatEnglishSyllables
-} from './englishSyllabifier';
+import { syllabify, formatSyllables, countIpaSyllables } from './syllabify';
 
 export interface PronunciationData {
   ipa: string;
@@ -30,54 +26,40 @@ export function buildPronunciationData(
   ipa: string | null | undefined,
   cmudictSyllableCount: number | null | undefined
 ): PronunciationData | undefined {
-  if (ipa) {
-    if (cmudictSyllableCount) {
-      // Use accurate CMUDict syllable data + English syllabification
-      const englishSyllables = syllabifyEnglishWord(word, cmudictSyllableCount);
-      return {
-        ipa,
-        syllables: englishSyllables,
-        syllableCount: cmudictSyllableCount,
-        formattedSyllables: formatEnglishSyllables(englishSyllables),
-      };
-    }
+  if (!word) return undefined;
 
-    // Fall back to IPA parsing
-    const parsed = parseSyllablesFromIPA(ipa);
-    return {
-      ipa,
-      syllables: parsed.syllables,
-      syllableCount: parsed.syllableCount,
-      formattedSyllables: formatSyllablesForDisplay(
-        parsed.syllables,
-        parsed.primaryStress,
-        parsed.secondaryStress
-      ),
-    };
-  }
+  // CMUdict's count is the more reliable; the transcription is the next best
+  const knownCount = cmudictSyllableCount || (ipa ? countIpaSyllables(ipa) : 0) || undefined;
+  const syllables = syllabify(word, knownCount);
 
-  if (cmudictSyllableCount) {
-    // Have CMUDict but no IPA - generate English syllables
-    const englishSyllables = syllabifyEnglishWord(word, cmudictSyllableCount);
-    return {
-      ipa: '', // No IPA available
-      syllables: englishSyllables,
-      syllableCount: cmudictSyllableCount,
-      formattedSyllables: formatEnglishSyllables(englishSyllables),
-    };
-  }
+  return {
+    ipa: ipa || '',
+    syllables,
+    syllableCount: knownCount ?? syllables.length,
+    formattedSyllables: formatSyllables(syllables),
+  };
+}
 
-  // Fallback: Use algorithmic syllable counting
-  const syllableCount = getSyllableCountAlgorithmic(word);
-  if (syllableCount > 0) {
-    const englishSyllables = syllabifyEnglishWord(word, syllableCount);
-    return {
-      ipa: '',
-      syllables: englishSyllables,
-      syllableCount,
-      formattedSyllables: formatEnglishSyllables(englishSyllables),
-    };
-  }
+/**
+ * Rebuild a pronunciation block that was stored with the question bank.
+ *
+ * The bank keeps each option's pronunciation as it was built. Blocks stored
+ * before the syllable rules were fixed can hold phonetic fragments or breaks
+ * beside a hyphen, so the syllables are worked out again from the word and
+ * the stored transcription each time an option is served. Cheap, and it means
+ * a change to the syllable rules does not need the bank rebuilt.
+ */
+export function rebuildPronunciationData(
+  word: string,
+  stored: PronunciationData | null | undefined
+): PronunciationData | undefined {
+  if (!stored) return undefined;
 
-  return undefined;
+  // A stored count is trusted only when it came with a transcription and the
+  // stored syllables were spelling, not phonetic fragments (which were
+  // miscounted). Otherwise the transcription is counted afresh.
+  const storedWasPhonetic = (stored.syllables || []).some(syllable => /[^\x00-\x7F]/.test(syllable));
+  const count = stored.ipa && !storedWasPhonetic ? stored.syllableCount : undefined;
+
+  return buildPronunciationData(word, stored.ipa, count);
 }

@@ -19,6 +19,7 @@ import prisma from '../utils/prisma';
 import type { BankOption } from '../questionBank/generator';
 import { ALL_COLLECTIONS } from '../questionBank/curation';
 import { drawFromPool, DISTRACTORS_PER_QUESTION } from '../questionBank/draw';
+import { rebuildPronunciationData } from '../utils/pronunciationBuilder';
 
 export interface BankQuestionRequest {
   /** Difficulty band 1-5 */
@@ -44,10 +45,13 @@ export interface ServedQuestion {
   timer: number;
   /** Which of the four positions holds the right answer (0-3) */
   defOrder: number;
+  /** The question's difficulty band (1-5): what a right answer is scored at */
+  band: number;
 }
 
 interface QuestionRow {
   senseid: number;
+  difficulty_band: number;
   distractor_sense_ids: number[];
   distractor_strategies: string[];
 }
@@ -104,6 +108,8 @@ export async function getBankQuestions(request: BankQuestionRequest): Promise<Se
       drawn.flatMap(question => [question.senseId, ...question.wrong.map(entry => entry.senseId)])
     );
 
+    const bandBySense = new Map(Array.from(chosen.values()).map(row => [row.senseid, row.difficulty_band]));
+
     const served: ServedQuestion[] = [];
     for (const question of drawn) {
       const correct = options.get(question.senseId);
@@ -124,6 +130,7 @@ export async function getBankQuestions(request: BankQuestionRequest): Promise<Se
         timer: correct.definition.length < 40 ? 15 : correct.definition.length < 80 ? 30 : 45,
         // Random definition order (0-3, which position has the correct answer)
         defOrder: Math.floor(Math.random() * 4),
+        band: bandBySense.get(question.senseId) ?? request.band,
       });
     }
 
@@ -161,7 +168,7 @@ export async function getBankOptionDetails(
     const [options, questions] = await Promise.all([
       fetchOptions(senseIds),
       prisma.$queryRawUnsafe<QuestionRow[]>(
-        `SELECT senseid, distractor_sense_ids, distractor_strategies
+        `SELECT senseid, difficulty_band, distractor_sense_ids, distractor_strategies
            FROM wordigo_questions
           WHERE senseid = $1`,
         questionSenseId
@@ -199,10 +206,14 @@ async function fetchOptions(senseIds: number[]): Promise<Map<number, BankOption>
     `SELECT senseid, payload FROM wordigo_question_options WHERE senseid = ANY($1::int[])`,
     Array.from(new Set(senseIds))
   );
-  return new Map(rows.map(row => [row.senseid, row.payload]));
+  // Syllables are worked out afresh from the word each time, so a fix to the
+  // syllable rules shows without the bank being rebuilt
+  return new Map(rows.map(row => [
+    row.senseid,
+    { ...row.payload, pronunciation: rebuildPronunciationData(row.payload.word, row.payload.pronunciation) },
+  ]));
 }
 
-/** Which collection each of `points` random picks should come from. */
 /**
  * The WHERE conditions for a request, appending their values to `params`.
  *
@@ -235,7 +246,7 @@ function buildFilters(request: BankQuestionRequest, params: unknown[], excludeSe
   return sql;
 }
 
-const QUESTION_COLUMNS = 'senseid, distractor_sense_ids, distractor_strategies';
+const QUESTION_COLUMNS = 'senseid, difficulty_band, distractor_sense_ids, distractor_strategies';
 
 /**
  * One question per random point: for each point, the first matching row at or

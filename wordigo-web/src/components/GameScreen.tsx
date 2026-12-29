@@ -27,6 +27,17 @@ interface GameScreenProps {
   onLogin: () => void;
 }
 
+const MAX_STRIKES = 3;
+
+/** Set `wordigo_debug` to "1" in localStorage to see how each question was built. */
+const showDebug = (() => {
+  try {
+    return localStorage.getItem('wordigo_debug') === '1';
+  } catch {
+    return false;
+  }
+})();
+
 function GameScreen({
   mode,
   userId,
@@ -57,8 +68,11 @@ function GameScreen({
     answerError,
     hintsRemaining,
     sessionScore,
+    streak,
+    lastPoints,
     winnowedIndices,
     optionDetails,
+    divulgedEarly,
     handleSelectDefinition,
     handleNextWord,
     handleWinnowClick,
@@ -69,11 +83,10 @@ function GameScreen({
   const [showMenu, setShowMenu] = useState(false);
   const [timerEnabled, setTimerEnabled] = useState(useTimer);
   const [initialTimeLimit, setInitialTimeLimit] = useState(180);
-  const [lastPointsEarned, setLastPointsEarned] = useState<number>(0);
   const [allTimeScore, setAllTimeScore] = useState<number>(0);
   const [isExiting, setIsExiting] = useState(false);
+  const [confirmingEnd, setConfirmingEnd] = useState(false);
   const hasStartedGame = useRef(false);
-  const previousSessionScore = useRef(sessionScore);
   const engineRef = useRef(engine);
 
   const handleTimeout = async () => {
@@ -86,15 +99,7 @@ function GameScreen({
 
   const timer = useGameTimer(initialTimeLimit, timerEnabled, handleTimeout);
 
-  // Track points earned from session score changes
-  useEffect(() => {
-    if (sessionScore > previousSessionScore.current) {
-      setLastPointsEarned(sessionScore - previousSessionScore.current);
-    }
-    previousSessionScore.current = sessionScore;
-  }, [sessionScore]);
-
-  // Safety net: if the player leaves mid-run without using the exit button
+  // Safety net: if the player leaves mid-run without using the end-run button
   // (browser back, closing the tab, navigating away), bank the score anyway.
   // The server ignores this if the game has already been closed.
   useEffect(() => {
@@ -160,38 +165,44 @@ function GameScreen({
     const result = await handleSelectDefinition(index, timer.timeRemaining);
     if (!result) return;
 
-    // Check if game ended
-    if (engine.state.isComplete && engine.state.gameResults) {
+    // If that was the last strike the run is over, but the screen stays where
+    // it is: the right answer and its entry are there to be read first, and
+    // the player moves on to the results when they are ready.
+    if (engine.state.isComplete) {
       timer.stop();
-      onGameComplete(engine.state.gameResults);
+      setConfirmingEnd(false);
     }
   };
 
-  // Handle next word for endless mode
+  // The run has ended (third strike) and its results are waiting
+  const isRunOver = strikes >= MAX_STRIKES || (engine?.state.isComplete ?? false);
+
+  // Move on: to the next word, or to the results if the run is over
   const handleNext = async () => {
     if (!engine) return;
 
-    // Check if game is over (3 strikes)
-    if (strikes >= 3) {
+    if (isRunOver) {
       timer.stop();
       const results = engine.state.gameResults ?? await engine.quit();
       onGameComplete(results);
       return;
     }
 
-    // Reset the points earned display when moving to next word (the hook
-    // clears the word's own state: selection, hints, divulged entries)
-    setLastPointsEarned(0);
+    // The hook clears the word's own state: selection, hints, revealed entries
     handleNextWord();
   };
 
-  // Leave the game. A run with at least one answer is banked and shown on the
+  // End the run. A run with at least one answer is banked and shown on the
   // results screen; an untouched one just goes back to the start screen.
-  const handleExit = async () => {
+  const endRun = async () => {
     if (isExiting) return;
 
     if (!engine || engine.state.isComplete) {
-      onExit();
+      if (engine?.state.gameResults) {
+        onGameComplete(engine.state.gameResults);
+      } else {
+        onExit();
+      }
       return;
     }
 
@@ -208,6 +219,17 @@ function GameScreen({
     } catch (err) {
       console.error('Failed to save the run on exit:', err);
       onExit();
+    }
+  };
+
+  // The end-run button asks first once there is a score to bank, so a stray
+  // tap cannot end a long run
+  const handleEndRunClick = () => {
+    const answered = currentWordIndex + (showResult ? 1 : 0);
+    if (answered === 0 || isRunOver) {
+      void endRun();
+    } else {
+      setConfirmingEnd(true);
     }
   };
 
@@ -236,22 +258,40 @@ function GameScreen({
     );
   }
 
-  // The entries behind the definitions are on show once the server has sent them
-  const showMetadata = optionDetails !== null;
+  const answeredCorrectly = showResult && correctIndex !== null && selectedDefinition === correctIndex;
 
   return (
     <div className="app">
       <header className="game-header">
         <div className="header-left">
-          <button className="back-button" onClick={handleExit} disabled={isExiting} aria-label="End run and save score">
-            ←
-          </button>
-        </div>
-        <div className="header-center">
-          {lastPointsEarned > 0 && (
-            <div className="points-earned-header">
-              +{lastPointsEarned} pts
+          {confirmingEnd ? (
+            <div className="end-run-confirm" role="group" aria-label="End this run?">
+              <span className="end-run-question">end run and bank {sessionScore} pts?</span>
+              <button className="end-run-button end-run-yes" onClick={() => void endRun()} disabled={isExiting}>
+                end run
+              </button>
+              <button className="end-run-button" onClick={() => setConfirmingEnd(false)} disabled={isExiting}>
+                keep playing
+              </button>
             </div>
+          ) : (
+            <button className="end-run-button" onClick={handleEndRunClick} disabled={isExiting}>
+              end run
+            </button>
+          )}
+        </div>
+        <div className="header-center" aria-live="polite">
+          {showResult && lastPoints !== null && (
+            answeredCorrectly ? (
+              <div className="points-earned-header">
+                +{lastPoints} pts
+                {streak > 1 && <span className="streak-note"> · {streak} in a row</span>}
+              </div>
+            ) : (
+              <div className="points-earned-header points-missed">
+                strike {strikes} of {MAX_STRIKES}
+              </div>
+            )
           )}
         </div>
         <div className="header-right">
@@ -270,44 +310,33 @@ function GameScreen({
           />
 
           <div className="definitions-container">
-            {currentWord.definitions.map((definition, index) => {
-              // Which word a definition really belongs to is only known once
-              // the player has asked the server to divulge it
-              const detail = optionDetails?.[index];
-
-              return (
-                <DefinitionButton
-                  key={index}
-                  definition={definition}
-                  onClick={() => handleAnswer(index)}
-                  isSelected={selectedDefinition === index}
-                  isCorrect={showResult && correctIndex === index}
-                  isIncorrect={showResult && selectedDefinition === index && correctIndex !== index}
-                  disabled={showResult || selectedDefinition !== null}
-                  strategy={detail?.strategy}
-                  difficultyBand={detail?.difficultyBand}
-                  overallDifficultyScore={detail?.overallDifficultyScore}
-                  simpleCategory={detail?.simpleCategory}
-                  word={detail?.word}
-                  syllables={detail?.syllables}
-                  pos={detail?.pos}
-                  posName={detail?.posName}
-                  ipa={detail?.ipa}
-                  showMetadata={showMetadata}
-                  isWinnowed={winnowedIndices.includes(index)}
-                />
-              );
-            })}
+            {currentWord.definitions.map((definition, index) => (
+              <DefinitionButton
+                key={index}
+                definition={definition}
+                onClick={() => handleAnswer(index)}
+                isSelected={selectedDefinition === index}
+                isCorrect={showResult && correctIndex === index}
+                isIncorrect={showResult && selectedDefinition === index && correctIndex !== index}
+                disabled={showResult || selectedDefinition !== null}
+                // Which word a definition really belongs to is only known once
+                // the server has sent the entries: after an answer, or on "divulge"
+                detail={optionDetails?.[index]}
+                isWinnowed={winnowedIndices.includes(index)}
+                showDebug={showDebug}
+              />
+            ))}
 
             {answerError && (
               <p className="answer-error" role="alert">{answerError}</p>
             )}
 
-            {/* Next Word button for endless mode - only show after answer selected */}
+            {/* Shown once the word is answered. After the last strike it leads to the results. */}
             {mode === 'endless' && showResult && (
               <div className="next-word-container">
+                {isRunOver && <span className="run-over-note">that was your third strike</span>}
                 <button onClick={handleNext} className="next-word-button">
-                  {strikes >= 3 ? 'game over →' : 'next word →'}
+                  {isRunOver ? 'see results →' : 'next word →'}
                 </button>
               </div>
             )}
@@ -329,10 +358,11 @@ function GameScreen({
         hintsRemaining={hintsRemaining}
         currentWord={currentWordIndex + 1}
         totalWords={mode === 'endless' ? undefined : totalWords}
-        showMetadata={showMetadata}
-        onToggleMetadata={handleDivulgeClick}
+        divulged={divulgedEarly}
+        onDivulge={handleDivulgeClick}
+        divulgeDisabled={divulgedEarly || selectedDefinition !== null}
         onWinnow={handleWinnowClick}
-        winnowDisabled={winnowedIndices.length >= 3 || selectedDefinition !== null || hintsRemaining === 0}
+        winnowDisabled={winnowedIndices.length >= 3 || selectedDefinition !== null || hintsRemaining === 0 || divulgedEarly}
       />
 
       {/* Global Menu Overlay */}

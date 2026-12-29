@@ -13,6 +13,9 @@ export interface AnswerResult {
   pointsEarned?: number;          // Points earned for this word
   hintsRemaining?: number;        // Updated hint count
   sessionScore?: number;          // Running total score
+  streak?: number;                // Right answers in a row, after this one
+  band?: number;                  // The band the game draws words from now
+  bandChanged?: boolean;          // Adaptive difficulty moved with this answer
 }
 
 export interface GameState {
@@ -92,6 +95,9 @@ export abstract class GameEngine {
       pointsEarned: result.pointsEarned,
       hintsRemaining: result.hintsRemaining,
       sessionScore: result.sessionScore,
+      streak: result.streak,
+      band: result.band,
+      bandChanged: result.bandChanged,
     };
 
     // Check if game should end
@@ -150,6 +156,15 @@ export abstract class GameEngine {
 
   addWords(newWords: PreloadedWord[]): void {
     this.words = [...this.words, ...newWords];
+  }
+
+  /**
+   * Forget the words waiting beyond the next one. Used when adaptive
+   * difficulty moves: the words already fetched are at the old band, and
+   * keeping one means the player never waits for the replacements.
+   */
+  dropQueuedWords(): void {
+    this.words = this.words.slice(0, this.currentWordIndex + 2);
   }
 
   private async completeGameOnServer(

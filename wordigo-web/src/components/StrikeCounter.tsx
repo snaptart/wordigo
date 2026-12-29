@@ -5,14 +5,25 @@ interface StrikeCounterProps {
   hintsRemaining?: number;
   currentWord?: number;
   totalWords?: number;
-  timeRemaining?: number;
-  showMetadata?: boolean;
-  onToggleMetadata?: () => void;
+  /** The entries for this word were shown before it was answered, so it scores nothing */
+  divulged?: boolean;
+  onDivulge?: () => void;
+  divulgeDisabled?: boolean;
   onWinnow?: () => void;
   winnowDisabled?: boolean;
 }
 
-export default function StrikeCounter({ strikes, hintsRemaining = 0, currentWord, totalWords, showMetadata, onToggleMetadata, onWinnow, winnowDisabled }: StrikeCounterProps) {
+export default function StrikeCounter({
+  strikes,
+  hintsRemaining = 0,
+  currentWord,
+  totalWords,
+  divulged,
+  onDivulge,
+  divulgeDisabled,
+  onWinnow,
+  winnowDisabled,
+}: StrikeCounterProps) {
   return (
     <div className="strike-counter">
       {currentWord !== undefined && (
@@ -24,13 +35,13 @@ export default function StrikeCounter({ strikes, hintsRemaining = 0, currentWord
         </div>
       )}
       <div className="button-group">
-        {onToggleMetadata && (
+        {onDivulge && (
           <button
-            onClick={onToggleMetadata}
-            className={`metadata-toggle-button ${showMetadata ? 'active' : ''}`}
-            disabled={showMetadata}
+            onClick={onDivulge}
+            className={`metadata-toggle-button ${divulged ? 'active' : ''}`}
+            disabled={divulgeDisabled}
           >
-            {showMetadata ? 'ineligible' : 'divulge'}
+            {divulged ? 'ineligible' : 'divulge'}
           </button>
         )}
         {onWinnow && (
@@ -46,7 +57,7 @@ export default function StrikeCounter({ strikes, hintsRemaining = 0, currentWord
       <div className="strike-section">
         {/* Hint dots (blue) - only show if hints are available */}
         {hintsRemaining > 0 && (
-          <div className="hint-dots">
+          <div className="hint-dots" role="img" aria-label={`${hintsRemaining} of 3 hints left`}>
             {[0, 1, 2].map((index) => (
               <div
                 key={index}
@@ -56,7 +67,7 @@ export default function StrikeCounter({ strikes, hintsRemaining = 0, currentWord
           </div>
         )}
         {/* Strike dots (red) */}
-        <div className="strike-dots">
+        <div className="strike-dots" role="img" aria-label={`${strikes} of 3 strikes`}>
           {[0, 1, 2].map((index) => (
             <div
               key={index}

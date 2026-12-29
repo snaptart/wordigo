@@ -1,0 +1,197 @@
+/**
+ * Guest rule checks, played over HTTP against a running API.
+ *
+ *   npm run check:guest                              (http://localhost:3000/api)
+ *   npm run check:guest -- http://localhost:3000/api
+ *
+ * The API never says which definition is right before a word is answered, so
+ * this reads the server's own record of each question from the database to
+ * know. Covers: what a question may contain, who may touch a game, scoring
+ * (word band x streak, minus hints), strikes, the reveal, and game over.
+ */
+
+import { prisma, section, check, note, run, questionRecord } from './support';
+
+const base = process.argv[2] || 'http://localhost:3000/api';
+
+async function post(path: string, body: unknown, sessionId: string) {
+  const response = await fetch(`${base}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Session-Id': sessionId },
+    body: JSON.stringify(body),
+  });
+  const json: any = await response.json().catch(() => ({}));
+  return { status: response.status, data: json.data, error: json.error, text: JSON.stringify(json) };
+}
+
+// Field names that would give a question away if they reached the browser
+const LEAKY_KEYS = [
+  'senseid', 'correctWord', 'wrongWords', 'defOrder', 'strategy', 'goodDefinition',
+  'badDefinition', 'difficulty_band', 'synsetid', 'correctIndex', 'overall_difficulty_score',
+  'examples', 'synonyms',
+];
+
+const EXPECTED_WORD_KEYS = ['band', 'definitions', 'historyId', 'pos', 'posName', 'pronunciation', 'timer', 'word'];
+
+run(async () => {
+  const session = `session_check_${Date.now()}`;
+  const stranger = `session_stranger_${Date.now()}`;
+  const answer = (gameId: number, historyId: number, selectedIndex: unknown, as: string = session) =>
+    post('/game/submit-word', { gameId, historyId, selectedIndex }, as);
+
+  section('Start');
+  const start = await post('/game/start', { difficulty: 'medium', sessionId: session, timerEnabled: false }, session);
+  check('game starts', start.status === 200, start.error);
+  const { gameId, words } = start.data;
+  check('ten words', words.length === 10, words.length);
+  check('guest has no hints', start.data.hintsRemaining === 0, start.data.hintsRemaining);
+  check('medium is band 3, not adaptive', start.data.band === 3 && start.data.adaptive === false, { band: start.data.band, adaptive: start.data.adaptive });
+
+  const strayKeys = new Set<string>();
+  for (const word of words) {
+    for (const key of Object.keys(word)) {
+      if (!EXPECTED_WORD_KEYS.includes(key)) strayKeys.add(key);
+    }
+  }
+  check('words carry only the expected fields', strayKeys.size === 0, Array.from(strayKeys));
+  check('every word has four definitions', words.every((w: any) => Array.isArray(w.definitions) && w.definitions.length === 4 && w.definitions.every((d: any) => typeof d === 'string' && d.length > 0)));
+  const leaked = LEAKY_KEYS.filter(key => start.text.includes(`"${key}"`));
+  check('start response has no answer-revealing field names', leaked.length === 0, leaked);
+
+  const records = await Promise.all(words.map((w: any) => questionRecord(w.historyId)));
+  const positions = records.map(r => r.correctIndex);
+  const bands = records.map(r => r.band);
+  check('right answer is not always in the same position', new Set(positions).size > 1, positions);
+  check("each word's band is sent with it and matches the server's record", words.every((w: any, i: number) => w.band === bands[i]), { sent: words.map((w: any) => w.band), bands });
+  check('a band 3 game draws band 3 words', bands.every(band => band === 3), bands);
+
+  const syllableProblems = words
+    .map((w: any) => w.pronunciation?.formattedSyllables as string | undefined)
+    .filter((s: string | undefined) => s && (/[^\x00-\x7F·]/.test(s.replace(/[·]/g, '')) || /·[-\s]|[-\s]·/.test(s)));
+  check('syllables are spelling, with no break beside a hyphen or space', syllableProblems.length === 0, syllableProblems);
+
+  section('Bad submissions');
+  const [w0, w1, w2, w3, w4, w5, w6] = words;
+  let r = await post('/game/submit-word', { gameId, historyId: w0.historyId, selectedSenseId: 12345 }, session);
+  check('old-style answer (sense id) is refused', r.status === 400, r.status);
+  for (const bad of [4, -1, 1.5, '1', null]) {
+    r = await answer(gameId, w0.historyId, bad);
+    check(`position ${JSON.stringify(bad)} is refused`, r.status === 400, r.status);
+  }
+  r = await answer(gameId, w0.historyId, positions[0], stranger);
+  check("another session cannot answer this game's word", r.status === 403, r.status);
+  r = await post('/game/winnow', { gameId, historyId: w0.historyId }, stranger);
+  check('another session cannot use a hint on it', r.status === 403, r.status);
+  r = await post('/game/divulge', { gameId, historyId: w0.historyId }, stranger);
+  check('another session cannot divulge it', r.status === 403, r.status);
+
+  const row0 = await prisma.wordigo_history.findUniqueOrThrow({ where: { wordigoHistoryID: w0.historyId } });
+  check('refused requests left the word untouched', row0.senseidSelected === null && row0.divulged === false && row0.hints_used === 0);
+
+  section('Right answers and the streak');
+  r = await answer(gameId, w0.historyId, positions[0]);
+  check('right answer accepted', r.status === 200 && r.data.correct === true, r.text);
+  check('reply says where the right definition was', r.data.correctIndex === positions[0] && r.data.selectedIndex === positions[0], r.data);
+  check('first right answer scores 10 x band, streak 1, no strike', r.data.pointsEarned === 10 * bands[0] && r.data.streak === 1 && r.data.strikes === 0 && r.data.sessionScore === 10 * bands[0], r.data);
+  const first = r.data;
+
+  r = await answer(gameId, w0.historyId, positions[0]);
+  check('same answer again returns the same result', r.status === 200 && r.data.correct === first.correct && r.data.sessionScore === first.sessionScore && r.data.pointsEarned === first.pointsEarned, r.text);
+  r = await answer(gameId, w0.historyId, (positions[0] + 1) % 4);
+  check('a different answer does not replace the first', r.status === 200 && r.data.correct === true && r.data.selectedIndex === positions[0], r.text);
+  let game = await prisma.wordigo_games.findUniqueOrThrow({ where: { id: gameId } });
+  check('the word was counted once', game.wordsCompleted === 1 && game.correctWords === 1 && game.session_score === first.sessionScore, { done: game.wordsCompleted, score: game.session_score });
+
+  r = await answer(gameId, w1.historyId, positions[1]);
+  check('second right answer in a row scores 11 x band, streak 2', r.data.pointsEarned === 11 * bands[1] && r.data.streak === 2, r.data);
+  let expectedScore = 10 * bands[0] + 11 * bands[1];
+  check('running score adds up', r.data.sessionScore === expectedScore, { got: r.data.sessionScore, expectedScore });
+
+  section('Wrong answer');
+  r = await answer(gameId, w2.historyId, (positions[2] + 1) % 4);
+  check('wrong answer is a strike, scores nothing, ends the streak', r.status === 200 && r.data.correct === false && r.data.strikes === 1 && r.data.pointsEarned === 0 && r.data.streak === 0, r.text);
+  check('reply reveals the right definition', r.data.correctIndex === positions[2] && r.data.selectedIndex === (positions[2] + 1) % 4, r.data);
+  check('a fixed-difficulty game does not change band', r.data.band === 3 && r.data.bandChanged === false, r.data);
+
+  section('Divulge and the reveal');
+  r = await post('/game/winnow', { gameId, historyId: w3.historyId }, session);
+  check('guest cannot winnow', r.status === 409, { status: r.status, error: r.error });
+  r = await post('/game/divulge', { gameId, historyId: w3.historyId }, session);
+  check('divulge returns four entries', r.status === 200 && r.data.options.length === 4, r.text);
+  const entries = r.data.options;
+  const answerEntry = entries[positions[3]];
+  check('the entry at the right position is the word itself', String(answerEntry.word).toLowerCase() === String(w3.word).toLowerCase() && answerEntry.strategy === 'correct', { entry: answerEntry, word: w3.word });
+  check('only one entry is marked correct', entries.filter((e: any) => e.strategy === 'correct').length === 1);
+  check('every entry names a word', entries.every((e: any) => typeof e.word === 'string' && e.word.length > 0), entries.map((e: any) => e.word));
+  check('the answer carries example and synonym lists; the others do not', Array.isArray(answerEntry.examples) && Array.isArray(answerEntry.synonyms) && entries.every((e: any, i: number) => i === positions[3] || (e.examples === undefined && e.synonyms === undefined)), entries.map((e: any) => [e.word, e.examples?.length, e.synonyms?.length]));
+  note(`entries: ${entries.map((e: any) => `${e.word} [${e.strategy ?? '-'}]`).join(' | ')}`);
+  note(`examples: ${JSON.stringify(answerEntry.examples)} synonyms: ${JSON.stringify(answerEntry.synonyms)}`);
+  r = await answer(gameId, w3.historyId, positions[3]);
+  check('a divulged word scores nothing and does not start a streak', r.status === 200 && r.data.correct === true && r.data.pointsEarned === 0 && r.data.sessionScore === expectedScore && r.data.streak === 0 && r.data.strikes === 1, r.data);
+
+  r = await post('/game/divulge', { gameId, historyId: w0.historyId }, session);
+  check('the entries of an answered word can be read', r.status === 200 && r.data.options.length === 4 && r.data.options[positions[0]].strategy === 'correct', r.status);
+  const row0After = await prisma.wordigo_history.findUniqueOrThrow({ where: { wordigoHistoryID: w0.historyId } });
+  check('...for free (its points stand, not marked divulged)', row0After.points_earned === 10 * bands[0] && row0After.divulged === false, { points: row0After.points_earned, divulged: row0After.divulged });
+  check('the answer time is on record', row0After.answeredAt instanceof Date);
+
+  r = await answer(gameId, w4.historyId, positions[4]);
+  check('the next right answer starts a new streak at 10 x band', r.data.pointsEarned === 10 * bands[4] && r.data.streak === 1, r.data);
+  expectedScore += 10 * bands[4];
+
+  section('Other games');
+  const other = await post('/game/start', { difficulty: 'medium', sessionId: session, timerEnabled: false }, session);
+  r = await answer(gameId, other.data.words[0].historyId, 0);
+  check('a word from another game is refused', r.status === 404, r.status);
+  r = await post('/game/divulge', { gameId, historyId: other.data.words[0].historyId }, session);
+  check('...also for divulge', r.status === 404, r.status);
+  await post('/game/complete', { gameId: other.data.gameId, timeRemaining: 0, reason: 'quit' }, session);
+
+  section('Other difficulties');
+  const hard = await post('/game/start', { difficulty: 'hardest', sessionId: session, timerEnabled: false }, session);
+  const hardBands = (await Promise.all(hard.data.words.map((w: any) => questionRecord(w.historyId)))).map(q => q.band);
+  check('hardest is band 5 words', hard.status === 200 && hard.data.band === 5 && hardBands.every(band => band === 5), hardBands);
+  const hardFirst = hard.data.words[0];
+  r = await answer(hard.data.gameId, hardFirst.historyId, (await questionRecord(hardFirst.historyId)).correctIndex);
+  check('a band 5 word scores 50: guests are scored like everyone else', r.data.pointsEarned === 50, r.data.pointsEarned);
+  r = await post('/game/complete', { gameId: hard.data.gameId, timeRemaining: 0, reason: 'quit' }, session);
+  check('ending a run banks it: reason quit, score 50, nothing missed', r.status === 200 && r.data.reason === 'quit' && r.data.finalScore === 50 && r.data.missedWords.length === 0 && r.data.bestStreak === 1, r.data);
+  r = await post('/game/complete', { gameId: hard.data.gameId, timeRemaining: 0, reason: 'quit' }, session);
+  check('ending it twice changes nothing', r.status === 200 && r.data.finalScore === 50, r.data);
+
+  section('More words');
+  const batch = await post('/game/fetch-next-batch', { gameId, batchSize: 5 }, session);
+  const batchLeaks = LEAKY_KEYS.filter(key => batch.text.includes(`"${key}"`));
+  check('next batch has the same answer-free shape', batch.status === 200 && batch.data.words.length === 5 && batchLeaks.length === 0 && batch.data.words.every((w: any) => w.definitions.length === 4 && w.band === 3), { status: batch.status, batchLeaks });
+
+  section('Strike out');
+  r = await answer(gameId, w5.historyId, (positions[5] + 2) % 4);
+  check('second strike', r.status === 200 && r.data.strikes === 2 && r.data.gameOver === false, r.data);
+  r = await answer(gameId, w6.historyId, (positions[6] + 3) % 4);
+  check('third strike ends the game with results', r.status === 200 && r.data.strikes === 3 && r.data.gameOver === true && !!r.data.gameResults, r.text);
+  check('...and still says which definition was right, so it can be shown first', r.data.correctIndex === positions[6], r.data.correctIndex);
+  const final = r.data.gameResults;
+  check('results: 4 right of 7 answered, the banked score, best streak 2', final.correctWords === 4 && final.wordsCompleted === 7 && final.finalScore === expectedScore && final.reason === 'strikes' && final.bestStreak === 2, final);
+  const missedNames = final.missedWords.map((m: any) => String(m.word).toLowerCase());
+  check('results list the three missed words, in order', JSON.stringify(missedNames) === JSON.stringify([w2, w5, w6].map((w: any) => String(w.word).toLowerCase())), missedNames);
+  check('each missed word has its definition, and what was picked instead', final.missedWords.every((m: any, i: number) => {
+    const word = [w2, w5, w6][i];
+    return word.definitions.includes(m.definition) && word.definitions.includes(m.chosenDefinition) && m.definition !== m.chosenDefinition && typeof m.chosenWord === 'string' && m.chosenWord.length > 0;
+  }), final.missedWords);
+
+  r = await answer(gameId, w6.historyId, (positions[6] + 3) % 4);
+  check('repeating the last answer returns the game-over result again', r.status === 200 && r.data.gameOver === true && r.data.gameResults?.finalScore === expectedScore && r.data.correctIndex === positions[6], r.text);
+  r = await answer(gameId, words[7].historyId, 0);
+  check('no more answers after the game is over', r.status === 409, r.status);
+  r = await post('/game/winnow', { gameId, historyId: words[7].historyId }, session);
+  check('no hints after the game is over', r.status === 409, r.status);
+  r = await post('/game/divulge', { gameId, historyId: w6.historyId }, session);
+  check('the last word can still be revealed after game over', r.status === 200 && r.data.options.length === 4, r.status);
+  game = await prisma.wordigo_games.findUniqueOrThrow({ where: { id: gameId } });
+  check('game closed once: failed, score banked', game.gameStatus === 'failed' && game.finalScore === expectedScore, { status: game.gameStatus, score: game.finalScore });
+
+  section('Old clients');
+  const old = await post('/game/start', { difficulty: 'medium', sessionId: session, timerEnabled: false, collections: ['people', 'places'] }, session);
+  check('a leftover "collections" field is ignored, the game starts normally', old.status === 200 && old.data.words.length === 10, old.status);
+  await post('/game/complete', { gameId: old.data.gameId, timeRemaining: 0, reason: 'quit' }, session);
+});
