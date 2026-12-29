@@ -11,6 +11,7 @@ import WordDisplay from './WordDisplay';
 import DefinitionButton from './DefinitionButton';
 import StrikeCounter from './StrikeCounter';
 import GameHints from './GameHints';
+import { ThumbTab, ThumbTabs } from './ThumbTab';
 
 interface GameScreenProps {
   mode: GameMode;
@@ -315,7 +316,7 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
   const riskOffer = currentWord.risk && !currentWord.risk.taken ? currentWord.risk : null;
 
   return (
-    <div className="app">
+    <div className="app game-screen">
       <header className="game-header">
         <div className="header-left">
           {confirmingEnd ? (
@@ -432,27 +433,33 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
               <p className="answer-error" role="alert">{answerError}</p>
             )}
 
-            {/* Time ran out: the results are on their way (the button is for a lost connection) */}
+            {/* How the run ended, said where the player is reading. The way on is the tab at the right. */}
             {timeIsUp ? (
-              <div className="next-word-container" role="status">
-                <span className="run-over-note">time's up</span>
-                <button onClick={() => void finishRun()} className="next-word-button" disabled={isExiting}>
-                  see results →
-                </button>
-              </div>
-            ) : showResult && (
-              /* Shown once the word is answered. After the last strike it leads to the results. */
-              <div className="next-word-container">
-                {struckOut && <span className="run-over-note">that was your third strike</span>}
-                <button onClick={handleNext} className="next-word-button" disabled={isExiting}>
-                  {isRunOver ? (isPlacement ? 'see your level →' : 'see results →') : 'next word →'}
-                </button>
-              </div>
+              <p className="run-over-note" role="status">time's up</p>
+            ) : showResult && struckOut && (
+              <p className="run-over-note">that was your third strike</p>
             )}
           </div>
         </div>
         )}
       </div>
+
+      {/* The way on, as a thumb tab at the right: always within reach, whatever the length of the definitions.
+          When time has run out the results are on their way by themselves (the tab is for a lost connection);
+          once a word is answered it leads to the next one, or after the last strike or word to the results. */}
+      {!riskOffer && (timeIsUp || showResult) && (
+        <ThumbTabs column="game">
+          {timeIsUp ? (
+            <ThumbTab lines={['see', 'results']} label="see results" onClick={() => void finishRun()} disabled={isExiting} />
+          ) : !isRunOver ? (
+            <ThumbTab lines={['next', 'word']} label="next word" onClick={handleNext} disabled={isExiting} />
+          ) : isPlacement ? (
+            <ThumbTab lines={['see', 'level']} label="see your level" onClick={handleNext} disabled={isExiting} />
+          ) : (
+            <ThumbTab lines={['see', 'results']} label="see results" onClick={handleNext} disabled={isExiting} />
+          )}
+        </ThumbTabs>
+      )}
 
       {/* What a game can be given: the sponsor slot's spare strike (when one strike from the end), and a bought hint */}
       {!riskOffer && !isRunOver && !timeIsUp && (
