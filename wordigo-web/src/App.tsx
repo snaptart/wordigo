@@ -5,6 +5,7 @@ import type { CompleteGameResponse } from './types/index';
 import { useAuth } from './hooks/useAuth';
 import { GAME_MODES, type GameMode } from './hooks/useGame';
 import { hasSeenLanding, markLandingSeen } from './services/firstUse';
+import { prepareGame } from './services/gameStart';
 
 import AuthProvider from './components/AuthProvider';
 import AppLayout from './components/AppLayout';
@@ -84,6 +85,7 @@ function PlayPage() {
 /** /results - the results of the run that just ended. */
 function ResultsPage() {
   const navigate = useNavigate();
+  const userId = useAuth().user?.id;
   const state = useLocation().state as ResultsState | null;
 
   // Opened directly, with no run behind it
@@ -96,6 +98,7 @@ function ResultsPage() {
       <GameResults
         results={state.results}
         onPlayAgain={() => navigate(`/play/${state.mode ?? 'endless'}`, { replace: true })}
+        onPlayAgainIntent={() => prepareGame(state.mode ?? 'endless', userId)}
         onDone={() => navigate('/', { replace: true })}
       />
     </div>

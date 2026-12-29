@@ -5,6 +5,8 @@ interface GameResultsProps {
   results: CompleteGameResponse;
   /** Start another run in the same mode */
   onPlayAgain: () => void;
+  /** The player is about to ask for another run: a chance to start fetching it */
+  onPlayAgainIntent?: () => void;
   /** Go back to the start screen */
   onDone: () => void;
   timerEnabled?: boolean;
@@ -17,7 +19,7 @@ const TITLES: Record<CompleteGameResponse['reason'], string> = {
   completed: 'Game Complete!',
 };
 
-function GameResults({ results, onPlayAgain, onDone, timerEnabled = true }: GameResultsProps) {
+function GameResults({ results, onPlayAgain, onPlayAgainIntent, onDone, timerEnabled = true }: GameResultsProps) {
   // Accuracy is out of the words the player actually answered, not the words
   // that happened to be loaded for the game
   const answered = results.wordsCompleted;
@@ -104,7 +106,13 @@ function GameResults({ results, onPlayAgain, onDone, timerEnabled = true }: Game
           </section>
         )}
 
-        <button className="play-again-button" onClick={onPlayAgain}>
+        <button
+          className="play-again-button"
+          onClick={onPlayAgain}
+          onPointerEnter={onPlayAgainIntent}
+          onPointerDown={onPlayAgainIntent}
+          onFocus={onPlayAgainIntent}
+        >
           Play Again
         </button>
 

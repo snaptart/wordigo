@@ -11,6 +11,7 @@ import {
 } from '../services/settings';
 import { giveFeedback } from '../services/feedback';
 import { useAuth } from '../hooks/useAuth';
+import { discardUntouchedRun } from '../services/gameStart';
 
 const DIFFICULTY_OPTIONS: Array<{ value: Difficulty; label: string; definition: string }> = [
   { value: 'adaptive', label: 'adaptive', definition: 'follows how you are doing: harder after a good run, easier after a bad one' },
@@ -85,6 +86,8 @@ const Settings: React.FC = () => {
     saveSettings(userId, next)
       .then(() => {
         if (thisSave === saveCounter.current) setSaveState('saved');
+        // A game fetched ahead of time with the old settings is no use now
+        void discardUntouchedRun('endless');
       })
       .catch(() => {
         if (thisSave === saveCounter.current) setSaveState('error');

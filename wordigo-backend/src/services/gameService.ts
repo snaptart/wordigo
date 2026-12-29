@@ -591,10 +591,17 @@ async function resolveGameDifficulty(
  * Start a new game with preloaded words
  */
 export async function startGame(params: StartGameParams): Promise<StartGameResult> {
-  // Get difficulty preset
-  const preset = await prisma.game_difficulty_presets.findUnique({
-    where: { name: params.difficulty },
-  });
+  // The preset and the account are independent lookups: ask for both at once.
+  // (The user id comes from a verified token, but the account may have been
+  // deleted since.)
+  const [preset, account] = await Promise.all([
+    prisma.game_difficulty_presets.findUnique({
+      where: { name: params.difficulty },
+    }),
+    params.userId
+      ? prisma.users.findUnique({ where: { id: params.userId }, select: { id: true } })
+      : Promise.resolve(null),
+  ]);
 
   if (!preset) {
     throw new GameError(400, `Invalid difficulty: ${params.difficulty}`);
@@ -603,19 +610,11 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
   // Default to timer enabled if not specified
   const timerEnabled = params.timerEnabled !== undefined ? params.timerEnabled : true;
 
-  // The user id comes from a verified token, but the account may have been deleted since
-  let userId: number | null = params.userId ?? null;
-  if (userId) {
-    const userExists = await prisma.users.findUnique({
-      where: { id: userId },
-      select: { id: true }
-    });
-
-    if (!userExists) {
-      console.warn(`User ID ${userId} not found, creating game without user association`);
-      userId = null;
-    }
+  if (params.userId && !account) {
+    console.warn(`User ID ${params.userId} not found, creating game without user association`);
   }
+  const userId: number | null = account?.id ?? null;
+  const mode: GameMode = params.mode ?? 'endless';
 
   const [{ band, adaptive }, deviceSelection] = await Promise.all([
     resolveGameDifficulty(userId, preset.difficultyBand, params.startBand),
@@ -627,11 +626,10 @@ export async function startGame(params: StartGameParams): Promise<StartGameResul
           console.error('Error reading device settings, starting without filters:', error);
           return null;
         }),
+    // A player has one open run per mode: close any earlier one, banking its
+    // score. Done before the new game exists, so it cannot close that one.
+    closeEarlierRuns({ userId: userId ?? undefined, sessionId: params.sessionId }, mode),
   ]);
-
-  // A player has one open run per mode: close any earlier one, banking its score
-  const mode: GameMode = params.mode ?? 'endless';
-  await closeEarlierRuns({ userId: userId ?? undefined, sessionId: params.sessionId }, mode);
 
   // Create the game record and build its questions at the same time
   const [game, words] = await Promise.all([
@@ -704,6 +702,9 @@ export const GAME_MODES: GameMode[] = ['endless'];
 /** A run can be picked up again for this long after it was started. */
 const RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/** ...unless no word in it has been answered: then only for this long. */
+const UNTOUCHED_RUN_WINDOW_MS = 30 * 60 * 1000;
+
 /** The open games of one player in one mode: an account's, or a guest session's. */
 function openGamesOf(caller: GameCaller, mode: string): Prisma.wordigo_gamesWhereInput {
   return {
@@ -771,6 +772,14 @@ export async function getCurrentGame(caller: GameCaller, mode: string): Promise<
   });
 
   if (!game) return null;
+
+  // A run nobody has answered a word in was started ahead of the player (the
+  // app fetches a game while they are still on the start screen). It is only
+  // worth handing over while it is fresh: after that their settings may have
+  // changed, so it is left to be closed when the next run starts.
+  if (game.wordsCompleted === 0 && game.createdAt.getTime() < Date.now() - UNTOUCHED_RUN_WINDOW_MS) {
+    return null;
+  }
 
   const waiting = await prisma.wordigo_history.findMany({
     where: { wordigoGameID: game.id, senseidSelected: null },

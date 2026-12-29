@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMenu } from '../hooks/useMenu';
+import { useAuth } from '../hooks/useAuth';
+import { prepareGame } from '../services/gameStart';
 import { getCurrentGame } from '../services/api';
 import type { ResumableGame } from '../types/index';
 import './StartScreen.css';
@@ -8,21 +10,30 @@ import './StartScreen.css';
 const StartScreen: React.FC = () => {
   const navigate = useNavigate();
   const { toggleMenu } = useMenu();
+  const userId = useAuth().user?.id;
 
   // A run left open by a refresh or the back button can be carried on
   const [openRun, setOpenRun] = useState<ResumableGame | null>(null);
 
+  // Asking for it also wakes the server and the database while the player is
+  // still reading the screen, so the game itself starts without that wait
   useEffect(() => {
     let cancelled = false;
     getCurrentGame('endless')
       .then(game => {
-        if (!cancelled) setOpenRun(game);
+        // A run nobody has answered a word in is not "in progress"
+        if (!cancelled) setOpenRun(game && game.wordsCompleted > 0 ? game : null);
       })
       .catch(() => undefined); // The card simply starts a new run
     return () => {
       cancelled = true;
     };
   }, []);
+
+  // Start fetching the game as soon as the player shows they are about to
+  // pick it: the pointer reaches the card, it gets keyboard focus, or a finger
+  // lands on it. By the time the click arrives the words are usually here.
+  const prepareEndless = () => prepareGame('endless', userId);
 
   return (
     <div className="start-screen">
@@ -51,7 +62,13 @@ const StartScreen: React.FC = () => {
         </button>
 
         <div className="game-modes">
-          <button className="game-mode-card" onClick={() => navigate('/play/endless')}>
+          <button
+            className="game-mode-card"
+            onClick={() => navigate('/play/endless')}
+            onPointerEnter={prepareEndless}
+            onPointerDown={prepareEndless}
+            onFocus={prepareEndless}
+          >
             <div className="mode-content dictionary-style">
               <span className="mode-word">end·less</span>
               <span className="mode-pronunciation">/ ˈendləs /</span>

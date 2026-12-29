@@ -1,14 +1,9 @@
 import { useState, useCallback, useRef } from 'react';
 import { GameSession } from '../game/GameSession';
 import type { AnswerResult } from '../game/GameSession';
-import {
-  startGame as startGameAPI,
-  getCurrentGame,
-  fetchNextBatch,
-  winnowWord,
-  divulgeWord,
-} from '../services/api';
-import { loadSettings, getGuestBand, setGuestBand, DEFAULT_SETTINGS } from '../services/settings';
+import { fetchNextBatch, winnowWord, divulgeWord } from '../services/api';
+import { takeGame, BATCH_SIZE } from '../services/gameStart';
+import { setGuestBand } from '../services/settings';
 import { giveFeedback } from '../services/feedback';
 import type { PreloadedWord, OptionDetail, CompleteGameResponse } from '../types/index';
 
@@ -16,9 +11,6 @@ import type { PreloadedWord, OptionDetail, CompleteGameResponse } from '../types
 export type GameMode = 'endless';
 
 export const GAME_MODES: GameMode[] = ['endless'];
-
-/** Words asked for each time the queue runs low. */
-const BATCH_SIZE = 10;
 
 const MAX_STRIKES = 3;
 
@@ -137,66 +129,23 @@ export function useGame(): UseGameResult {
     setError(null);
 
     try {
-      // A run left open by a refresh or the back button is carried on, not replaced
-      const open = await getCurrentGame(mode).catch(() => null);
+      // Carries on a run left open by a refresh or the back button, or starts
+      // a new one. If the start screen already began fetching it, that is used.
+      const opened = await takeGame(mode, userId);
 
-      let game: GameSession;
+      const game = new GameSession(opened.gameId, opened.words, {
+        strikes: opened.strikes,
+        correctCount: opened.correctWords,
+      });
 
-      if (open) {
-        game = new GameSession(open.gameId, open.words, {
-          strikes: open.strikes,
-          correctCount: open.correctWords,
-        });
-        if (open.words.length === 0) {
-          // Every word sent so far was answered: fetch the next ones first
-          const batch = await fetchNextBatch({ gameId: open.gameId, batchSize: BATCH_SIZE });
-          game.addWords(batch.words);
-        }
-
-        // Settings still decide the sounds, even though the game is under way
-        void loadSettings(userId).catch(() => undefined);
-
-        isAdaptiveGame.current = open.adaptive;
-        setAnsweredBefore(open.wordsCompleted);
-        setStrikes(open.strikes);
-        setHintsRemaining(open.hintsRemaining);
-        setSessionScore(open.sessionScore);
-        setStreak(open.streak);
-      } else {
-        // The player's settings: an account's from the server, a guest's from
-        // this device
-        let settings = DEFAULT_SETTINGS;
-        try {
-          settings = await loadSettings(userId);
-        } catch (err) {
-          console.warn('Failed to load settings, using the defaults', err);
-        }
-
-        // The server works out who is playing from the login token. An
-        // account's Word Categories and word length are already on the server;
-        // a guest's are sent along from the device.
-        const started = await startGameAPI(
-          mode,
-          settings.defaultDifficulty,
-          userId
-            ? {}
-            : {
-                settings: { categories: settings.categories, wordLengthFilter: settings.wordLengthFilter },
-                startBand: getGuestBand(),
-              }
-        );
-
-        game = new GameSession(started.gameId, started.words);
-
-        isAdaptiveGame.current = started.adaptive ?? false;
-        setAnsweredBefore(0);
-        setStrikes(0);
-        setHintsRemaining(started.hintsRemaining ?? 0);
-        setSessionScore(0);
-        setStreak(0);
-      }
-
+      isAdaptiveGame.current = opened.adaptive;
       isGuestGame.current = !userId;
+      setAnsweredBefore(opened.wordsCompleted);
+      setStrikes(opened.strikes);
+      setHintsRemaining(opened.hintsRemaining);
+      setSessionScore(opened.sessionScore);
+      setStreak(opened.streak);
+
       setSession(game);
       showWord(game);
 

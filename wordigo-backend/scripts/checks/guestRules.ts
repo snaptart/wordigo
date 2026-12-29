@@ -166,6 +166,13 @@ run(async () => {
   check('starting another run closes the earlier one and banks its score', closed.gameStatus === 'completed' && closed.failReason === 'quit' && closed.finalScore === 30, { status: closed.gameStatus, reason: closed.failReason, score: closed.finalScore });
   open = await get('/game/current?mode=endless', side);
   check('the run to carry on is now the new one', open.data.game?.gameId === second.data.gameId && open.data.game.wordsCompleted === 0 && open.data.game.words.length === 10, open.data.game?.gameId);
+  // A run fetched ahead of the click and never played is only handed over while fresh
+  await prisma.wordigo_games.update({ where: { id: second.data.gameId }, data: { createdAt: new Date(Date.now() - 31 * 60 * 1000) } });
+  open = await get('/game/current?mode=endless', side);
+  check('an unplayed run older than half an hour is not offered', open.data.game === null, open.data.game?.gameId);
+  await prisma.wordigo_games.update({ where: { id: second.data.gameId }, data: { createdAt: new Date() } });
+  open = await get('/game/current?mode=endless', side);
+  check('...but a fresh one is', open.data.game?.gameId === second.data.gameId, open.data.game?.gameId);
   r = await answer(earlier.data.gameId, earlier.data.words[1].historyId, 0, side);
   check('the closed run takes no more answers', r.status === 409, r.status);
   await post('/game/complete', { gameId: second.data.gameId, timeRemaining: 0, reason: 'quit' }, side);
