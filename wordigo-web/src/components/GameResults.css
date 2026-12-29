@@ -33,6 +33,48 @@
   font-size: var(--font-size-2xl);
 }
 
+/* The page keeps its text clear of the thumb tabs (ThumbTab.css) wherever they
+   sit over the column: on a phone, at the screen's right edge. On a wide
+   screen the tabs are beside the column and this is the usual padding. The
+   foot of the page is long enough for the last line to be scrolled clear of them. */
+.results-page .page-main {
+  padding-right: max(var(--spacing-5), var(--thumb-tab-reserve-page));
+}
+
+/* The heading of the missed words opens and closes the list */
+.results-missed-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  width: 100%;
+  min-height: var(--tap-target);
+  padding: var(--spacing-2) 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.results-missed-mark {
+  flex: 0 0 auto;
+  display: inline-block;
+  font-family: var(--font-secondary);
+  font-size: var(--font-size-lg);
+  line-height: 1;
+  color: var(--color-text-secondary);
+  transition: transform var(--transition-fast);
+}
+
+.results-missed-toggle[aria-expanded='true'] .results-missed-mark {
+  transform: rotate(90deg);
+}
+
+.results-missed-toggle:hover .results-missed-mark {
+  color: var(--color-text-black);
+}
+
 /* The words missed: an entry each */
 .results-missed {
   list-style: none;
@@ -54,6 +96,10 @@
 }
 
 @media (max-width: 768px) {
+  .results-page .page-main {
+    padding-right: max(var(--spacing-4), var(--thumb-tab-reserve-page));
+  }
+
   .results-senses {
     font-size: var(--font-size-base);
   }

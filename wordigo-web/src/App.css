@@ -23,6 +23,29 @@
   animation: fadeIn 0.3s ease-in;
 }
 
+/* The game's column keeps its text clear of the thumb tab (ThumbTab.css)
+   wherever the tab sits over it: on a phone, at the screen's right edge. The
+   room is always there, before an answer as after, so nothing is covered by
+   the tab and nothing moves when it appears. On a wide screen the tab is
+   beside the column and this is just the column's usual padding. */
+.game-screen .game-container {
+  padding-right: max(var(--spacing-5), var(--thumb-tab-reserve-game));
+}
+
+.game-screen .game-extras {
+  padding-right: max(var(--spacing-4), var(--thumb-tab-reserve-game));
+}
+
+/* The first-game note stops short of the tab too */
+.game-screen .game-hints {
+  left: var(--spacing-4);
+  right: max(var(--spacing-4), var(--thumb-tab-reserve-game));
+  width: auto;
+  max-width: 560px;
+  margin: 0 auto;
+  transform: none;
+}
+
 .game-header {
   display: flex;
   align-items: center;
@@ -176,13 +199,10 @@
   color: var(--color-error-text-dark);
 }
 
-/* After the last strike the note sits above the button, not beside it */
-.next-word-container:has(.run-over-note) {
-  flex-direction: column;
-  gap: var(--spacing-1);
-}
-
+/* How the run ended ("time's up", "that was your third strike"), under the definitions */
 .run-over-note {
+  margin: var(--spacing-3) 0 0;
+  text-align: center;
   font-size: var(--font-size-base);
   font-family: var(--font-primary);
   font-style: italic;
@@ -314,16 +334,6 @@
   border-radius: var(--radius-lg);
 }
 
-.next-word-container {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--spacing-4);
-  text-align: center;
-  margin-top: var(--spacing-3);
-  margin-bottom: 0;
-}
-
 .points-earned {
   font-size: var(--font-size-lg);
   font-family: var(--font-primary);
@@ -333,6 +343,8 @@
   animation: fadeIn 0.3s ease-in;
 }
 
+/* "next word →" as plain text. The game's own is a thumb tab now (ThumbTab.css);
+   this is what is left for the landing page's, with LandingPage.css. */
 .next-word-button {
   min-height: var(--tap-target);
   padding: 8px 16px;
@@ -361,6 +373,10 @@
     padding: var(--spacing-4) var(--spacing-4) 100px var(--spacing-4);
   }
 
+  .game-screen .game-container {
+    padding-right: max(var(--spacing-4), var(--thumb-tab-reserve-game));
+  }
+
   .definitions-container {
     margin-top: var(--spacing-5);
   }
@@ -383,9 +399,8 @@
     font-size: var(--font-size-base);
   }
 
-  .next-word-container {
-    margin-top: var(--spacing-5 );
-    margin-bottom: 0;
+  .run-over-note {
+    margin-top: var(--spacing-5);
   }
 
   .next-word-button {
