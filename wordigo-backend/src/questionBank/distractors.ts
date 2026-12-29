@@ -11,6 +11,9 @@
  *   4  parts, wholes and the more general term
  *   5  near-synonyms
  *
+ * At levels 4 and 5 a word that has look-alikes ("prodigy" / "progeny") also
+ * gets one of their definitions: a trap for the player who half-knows the word.
+ *
  * Every wrong answer has the same part of speech as the word, never mentions
  * the word, and is never another real meaning of the word.
  */
@@ -20,6 +23,9 @@ import { distractorRejection, normalizePos } from './curation';
 import { DISTRACTORS_PER_QUESTION, drawCap, poolCap } from './draw';
 
 export { DISTRACTORS_PER_QUESTION };
+
+/** Finds the words that look like a word, closest first (see lookalikes.ts). */
+export type LookalikeFinder = (target: LexSense) => LexSense[];
 
 /** Returns a number in [0, 1). Seeded so a generation run can be repeated exactly. */
 export type Rng = () => number;
@@ -65,7 +71,9 @@ export function pickDistractors(
   target: LexSense,
   level: number,
   rng: Rng,
-  size: number = DISTRACTORS_PER_QUESTION
+  size: number = DISTRACTORS_PER_QUESTION,
+  /** Finds the words that look like the target (levels 4 and 5 only). Omit for none. */
+  lookalikes?: LookalikeFinder
 ): DistractorPick[] {
   const buildingPool = size > DISTRACTORS_PER_QUESTION;
   // How many candidates one tier may contribute
@@ -87,7 +95,11 @@ export function pickDistractors(
 
   const full = () => picks.length >= size;
 
-  const consider = (synsetId: number, strategy: string): boolean => {
+  /**
+   * Offer a meaning as a wrong answer. `shownAs` fixes the word it is shown
+   * with when revealed; otherwise the synset's most common plain word is used.
+   */
+  const consider = (synsetId: number, strategy: string, shownAs?: LexSense): boolean => {
     if (full() || excludedSynsets.has(synsetId)) return false;
 
     const synset = lexicon.synsets.get(synsetId);
@@ -109,7 +121,9 @@ export function pickDistractors(
     const definitionKey = synset.definition.trim().toLowerCase();
     if (usedDefinitions.has(definitionKey)) return false;
 
-    const sense = representativeSense(synset, usedLemmas);
+    const sense = shownAs && !usedLemmas.has(shownAs.lemma.toLowerCase())
+      ? shownAs
+      : shownAs ? null : representativeSense(synset, usedLemmas);
     if (!sense) return false;
 
     picks.push({ synset, sense, strategy });
@@ -179,6 +193,28 @@ export function pickDistractors(
       pos === 'a' || pos === 'r' ? undefined : synset => synset.lexdomainId !== targetSynset.lexdomainId
     );
 
+  /**
+   * Words that look like the target, each offered with its own definition and
+   * shown as itself (the trap only works if "progeny" is revealed as "progeny").
+   * Words derived from the target are left out: their meanings are too close
+   * to be a fair wrong answer.
+   */
+  const takeLookalikes = (strategy: string) => {
+    if (!lookalikes || full()) return;
+
+    const relatives = new Set(
+      lexicon.linkedWords(target.wordId, ['derivation', 'pertainym']).map(link => link.toWord)
+    );
+    const max = tierCap(strategy);
+    let added = 0;
+
+    for (const neighbour of lookalikes(target)) {
+      if (full() || added >= max) break;
+      if (neighbour.wordId === target.wordId || relatives.has(neighbour.wordId)) continue;
+      if (consider(neighbour.synsetId, strategy, neighbour)) added++;
+    }
+  };
+
   // --- The five levels ---
 
   switch (level) {
@@ -199,6 +235,7 @@ export function pickDistractors(
       break;
 
     case 4:
+      takeLookalikes('level4_lookalike');
       takeFrom(lexicon.linked(target.synsetId, MERONYMS), 'level4_part');
       takeFrom(parents, 'level4_hypernym');
       if (isVerb) takeFrom(lexicon.linked(target.synsetId, ['entail', 'cause']), 'level4_entailment');
@@ -208,6 +245,7 @@ export function pickDistractors(
       break;
 
     default: // 5 and above
+      takeLookalikes('level5_lookalike');
       if (isAdjective) takeFrom(similar(), 'level5_similar');
       takeFrom(tightSiblings(), 'level5_tight_sibling');
       if (isVerb) takeFrom(lexicon.linked(target.synsetId, ['hyponym']), 'level5_troponym');

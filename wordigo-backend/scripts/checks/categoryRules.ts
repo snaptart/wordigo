@@ -78,6 +78,24 @@ run(async () => {
   const short = await getBankQuestions({ band: 3, count: 10, maxWordLength: 5 });
   check('word-length filter applies to everything', short.length === 10 && short.every(q => q.correctWord.word.length <= 5), short.map(q => q.correctWord.word));
 
+  section('Look-alike wrong answers');
+  const lookalikesIn = async (band: number) => {
+    const questions = await getBankQuestions({ band, count: 20 });
+    const more = await getBankQuestions({ band, count: 20, excludeSenseIds: questions.map(q => q.correctWord.senseid) });
+    const all = [...questions, ...more];
+    const perQuestion = all.map(q => q.wrongWords.filter(w => w.strategy.endsWith('_lookalike')));
+    return { asked: all.length, withOne: perQuestion.filter(found => found.length === 1).length, withMore: perQuestion.filter(found => found.length > 1).length, example: all.map((q, i) => perQuestion[i][0] ? q.correctWord.word + ' / ' + perQuestion[i][0].word : null).filter(Boolean).slice(0, 5) };
+  };
+  for (const band of [1, 2, 3]) {
+    const found = await lookalikesIn(band);
+    check('band ' + band + ': no look-alikes', found.asked === 40 && found.withOne === 0 && found.withMore === 0, found);
+  }
+  for (const band of [4, 5]) {
+    const found = await lookalikesIn(band);
+    note('band ' + band + ': ' + found.withOne + ' of ' + found.asked + ' questions had a look-alike, e.g. ' + found.example.join('; '));
+    check('band ' + band + ': some questions have a look-alike, and never more than one', found.withOne > 0 && found.withMore === 0, found);
+  }
+
   section('Speed');
   const plan: Array<Record<string, string>> = await prisma.$queryRawUnsafe(
     `EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF)

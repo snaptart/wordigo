@@ -24,8 +24,11 @@ import {
   OPTIONAL_COLLECTIONS,
   CURATION_RULES_VERSION,
 } from './curation';
-import { pickDistractors, DistractorPick, Rng, createRng } from './distractors';
-import { buildProperIndex, pickProperDistractors } from './properNouns';
+import { pickDistractors, DistractorPick, LookalikeFinder, Rng, createRng } from './distractors';
+import { BandCalculator } from './rarity';
+import { LookalikeIndex } from './lookalikes';
+import { isUsableDistractorDefinition, normalizePos } from './curation';
+import { buildProperIndex, pickProperDistractors, ProperIndex } from './properNouns';
 import { DISTRACTORS_PER_QUESTION, POOL_SIZE, countPossibleDraws } from './draw';
 import { buildPronunciationData, PronunciationData } from '../utils/pronunciationBuilder';
 import { posName } from '../utils/words';
@@ -114,8 +117,11 @@ export function timerForDefinition(definition: string): number {
   return definition.length < 40 ? 15 : definition.length < 80 ? 30 : 45;
 }
 
-/** Build the stored form of one answer option. */
-export function buildOption(lexicon: Lexicon, sense: LexSense, synset: LexSynset, isName: boolean): BankOption {
+/**
+ * Build the stored form of one answer option. `band` is the word's
+ * difficulty band (see rarity.ts).
+ */
+export function buildOption(lexicon: Lexicon, sense: LexSense, synset: LexSynset, isName: boolean, band: number | null = sense.band): BankOption {
   const word = sense.cased || sense.lemma;
   const ipa = lexicon.ipaByWord.get(word);
 
@@ -126,7 +132,7 @@ export function buildOption(lexicon: Lexicon, sense: LexSense, synset: LexSynset
     definition: synset.definition,
     pos: synset.pos,
     posName: posName(synset.pos),
-    difficulty_band: sense.band,
+    difficulty_band: band,
     overall_difficulty_score: sense.difficultyScore,
     word_in_definition: sense.wordInDefinition,
     simpleCategory: lexicon.categoryByLexdomain.get(synset.lexdomainId) ?? null,
@@ -143,7 +149,9 @@ export function buildQuestion(
   lexicon: Lexicon,
   target: LexSense,
   pool: DistractorPick[],
-  collection: Collection = DEFAULT_COLLECTION
+  collection: Collection = DEFAULT_COLLECTION,
+  /** The question's difficulty band (see rarity.ts) */
+  band?: number
 ): BankQuestion {
   const targetSynset = lexicon.synsets.get(target.synsetId)!;
 
@@ -151,14 +159,39 @@ export function buildQuestion(
     questionType: QUESTION_TYPE_DEFINITION,
     collection,
     senseId: target.senseId,
-    // A named entity's senses are scored separately; any of them will do
-    difficultyBand: target.band ?? targetSynset.members.find(member => member.band)?.band ?? 3,
+    difficultyBand: band ?? target.band ?? targetSynset.members.find(member => member.band)?.band ?? 3,
     pos: targetSynset.pos,
     lexdomainId: targetSynset.lexdomainId,
     wordLength: (target.cased || target.lemma).length,
     distractorSenseIds: pool.map(pick => pick.sense.senseId),
     distractorStrategies: pool.map(pick => pick.strategy),
     rulesVersion: CURATION_RULES_VERSION,
+  };
+}
+
+/**
+ * Words that can be offered as a look-alike: plain single words in their
+ * main sense, with a definition fit to be a wrong answer.
+ */
+export function buildLookalikeFinder(lexicon: Lexicon): LookalikeFinder {
+  const entries: Array<{ word: string; pos: string; value: LexSense }> = [];
+
+  for (const sense of lexicon.allSenses()) {
+    if (sense.cased || sense.senseNumber !== 1 || !/^[a-z]+$/.test(sense.lemma)) continue;
+
+    const synset = lexicon.synsets.get(sense.synsetId)!;
+    if (!isUsableDistractorDefinition(synset.definition)) continue;
+
+    entries.push({ word: sense.lemma, pos: normalizePos(synset.pos), value: sense });
+  }
+
+  const index = new LookalikeIndex(entries);
+
+  return (target: LexSense) => {
+    const synset = lexicon.synsets.get(target.synsetId);
+    if (!synset) return [];
+    // A few more than a question stores, since some will be ruled out as unfair
+    return index.find(target.lemma.toLowerCase(), normalizePos(synset.pos), 8).map(entry => entry.value);
   };
 }
 
@@ -181,6 +214,13 @@ export function generateQuestionBank(lexicon: Lexicon, options: GenerationOption
       ? options.collections
       : [DEFAULT_COLLECTION, ...OPTIONAL_COLLECTIONS]
   );
+
+  // Bands come from how common a word is, not from the scores in the database
+  const rarity = new BandCalculator(lexicon);
+  const lookalikes = buildLookalikeFinder(lexicon);
+
+  // Built further down, if names are wanted; an option needs it to know how well known a name is
+  let properIndex: ProperIndex | null = null;
 
   const questions: BankQuestion[] = [];
   const bankOptions = new Map<number, BankOption>();
@@ -206,14 +246,17 @@ export function generateQuestionBank(lexicon: Lexicon, options: GenerationOption
     return (report.questionsByCollectionAndBand[`${collection}, band ${band}`] || 0) < options.limitPerBand;
   };
 
-  const add = (target: LexSense, pool: DistractorPick[], collection: Collection) => {
+  const add = (target: LexSense, pool: DistractorPick[], collection: Collection, band: number) => {
     const isName = collection !== DEFAULT_COLLECTION;
-    const question = buildQuestion(lexicon, target, pool, collection);
+    const question = buildQuestion(lexicon, target, pool, collection, band);
     questions.push(question);
 
     const remember = (sense: LexSense, synset: LexSynset) => {
       if (!bankOptions.has(sense.senseId)) {
-        bankOptions.set(sense.senseId, buildOption(lexicon, sense, synset, isName));
+        const optionBand = isName
+          ? rarity.ofName(synset, properIndex?.bySynset.get(synset.synsetId)?.mentions)
+          : rarity.ofWord(sense);
+        bankOptions.set(sense.senseId, buildOption(lexicon, sense, synset, isName, optionBand));
       }
     };
     remember(target, lexicon.synsets.get(target.synsetId)!);
@@ -251,29 +294,30 @@ export function generateQuestionBank(lexicon: Lexicon, options: GenerationOption
         continue;
       }
 
-      const band = sense.band!;
+      // The band sets how close the wrong answers are, and what the word is worth
+      const band = rarity.ofWord(sense);
       if (!hasRoom(DEFAULT_COLLECTION, band)) continue;
 
-      const pool = pickDistractors(lexicon, sense, band, rng, poolSize);
+      const pool = pickDistractors(lexicon, sense, band, rng, poolSize, lookalikes);
       if (pool.length < DISTRACTORS_PER_QUESTION) {
         report.droppedForLackOfDistractors++;
         continue;
       }
 
-      add(sense, pool, DEFAULT_COLLECTION);
+      add(sense, pool, DEFAULT_COLLECTION, band);
     }
   }
 
   // --- Named people and places ---
 
   if (OPTIONAL_COLLECTIONS.some(collection => collections.has(collection))) {
-    const properIndex = buildProperIndex(lexicon);
+    properIndex = buildProperIndex(lexicon);
     report.properNounsRejectedByReason = properIndex.rejectedByReason;
 
     for (const entry of properIndex.entries) {
       if (!collections.has(entry.collection)) continue;
 
-      const band = entry.sense.band ?? entry.synset.members.find(member => member.band)?.band ?? 3;
+      const band = rarity.ofName(entry.synset, entry.mentions);
       if (!hasRoom(entry.collection, band)) continue;
 
       const pool = pickProperDistractors(lexicon, properIndex, entry, band, rng, poolSize);
@@ -282,7 +326,7 @@ export function generateQuestionBank(lexicon: Lexicon, options: GenerationOption
         continue;
       }
 
-      add(entry.sense, pool, entry.collection);
+      add(entry.sense, pool, entry.collection, band);
     }
   }
 

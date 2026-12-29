@@ -7,9 +7,13 @@
  *
  * Bump CURATION_RULES_VERSION when a rule changes; each stored question
  * records the version it was generated under.
+ *
+ *   1  the first bank
+ *   2  bands from how common a word is (rarity.ts); look-alike wrong answers
+ *      in bands 4 and 5 (lookalikes.ts). The same words are asked.
  */
 
-export const CURATION_RULES_VERSION = 1;
+export const CURATION_RULES_VERSION = 2;
 
 export const MIN_HEADWORD_LENGTH = 3;
 export const MAX_HEADWORD_LENGTH = 15;

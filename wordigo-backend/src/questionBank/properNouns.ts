@@ -32,6 +32,8 @@ export interface ProperEntry {
   collection: Collection;
   /** Synsets this is an instance of (composer, river...) */
   classIds: number[];
+  /** How often the dictionary's definitions use the name it is shown by: a measure of how well known it is */
+  mentions: number;
 }
 
 export interface ProperIndex {
@@ -237,7 +239,15 @@ export function buildProperIndex(lexicon: Lexicon): ProperIndex {
       continue;
     }
 
-    const entry: ProperEntry = { synset, sense, name: displayName(sense), collection, classIds };
+    const entry: ProperEntry = {
+      synset,
+      sense,
+      name: displayName(sense),
+      collection,
+      classIds,
+      // Of the name it is shown by: a shared first name ("George") says nothing about this George
+      mentions: mentions.get(displayName(sense)) ?? 0,
+    };
     index.entries.push(entry);
     index.bySynset.set(synset.synsetId, entry);
     push(index.byCollection, collection, entry);
