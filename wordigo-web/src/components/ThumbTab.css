@@ -105,7 +105,7 @@
   color: var(--thumb-tab-gold);
   -webkit-text-fill-color: var(--thumb-tab-gold);
   font-family: var(--font-primary);
-  font-size: 0.8rem;
+  font-size: 0.75rem;
   font-weight: var(--font-weight-bold);
   line-height: 1.25;
   letter-spacing: 0.05em;
@@ -132,7 +132,7 @@
 
 .thumb-tab-line {
   display: block;
-  padding-right: 0.5rem;
+  padding-right: 0.35rem;
   /* The gold is foil pressed into the black: a touch of its own glow */
   text-shadow: 0 0 1px rgba(201, 168, 109, 0.45);
 }
