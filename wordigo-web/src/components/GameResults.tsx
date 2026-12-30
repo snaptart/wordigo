@@ -314,7 +314,7 @@ function GameResults({ results, mode, onPlayAgain, onPlayAgainIntent, onLeaderbo
           {onLeaderboard && (
             <ThumbTab lines={['leader', 'board']} label="today's leaderboard" onClick={onLeaderboard} />
           )}
-          <ThumbTab lines={['back to', 'start']} label="back to the start" onClick={onDone} />
+          <ThumbTab lines={['back', 'to', 'start']} label="back to the start" onClick={onDone} />
         </ThumbTabs>
       </main>
     </div>

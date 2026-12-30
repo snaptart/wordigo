@@ -3,7 +3,7 @@
 
    A button drawn as a dictionary's thumb-index tab, after the "EF" tab on the
    landing page (assets/EF-Tab.png): a black half-round with its flat side to
-   the right, lettered in small gold capitals.
+   the right, lettered in gold: lower case, set against the flat side.
 
    The tabs live in a rail that is fixed to the right of the screen at the
    height a right thumb rests. Two things follow from that, and both are
@@ -27,7 +27,7 @@
   /* How far the first tab's foot is from the bottom of the screen. On a phone
      held in the right hand this puts the tab a little below the middle, where
      the thumb is; it never comes down as far as the game's footer. */
-  --thumb-tab-bottom: max(96px, 30vh);
+  --thumb-tab-bottom: max(96px, 45vh);
 
   /* Taken from the picture */
   --thumb-tab-black: #120d0c;
@@ -89,7 +89,7 @@
   padding: 0 env(safe-area-inset-right, 0px) 0 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
   gap: 0.15em;
   border: none;
@@ -104,12 +104,12 @@
     -3px 2px 6px rgba(0, 0, 0, 0.22);
   color: var(--thumb-tab-gold);
   -webkit-text-fill-color: var(--thumb-tab-gold);
-  font-family: var(--font-secondary);
-  font-size: 0.625rem; /* 10px: small capitals, as on the picture's "EF" */
+  font-family: var(--font-primary);
+  font-size: 0.8rem;
   font-weight: var(--font-weight-bold);
   line-height: 1.25;
   letter-spacing: 0.05em;
-  text-transform: uppercase;
+  text-transform: lowercase;
   white-space: nowrap;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -132,6 +132,7 @@
 
 .thumb-tab-line {
   display: block;
+  padding-right: 0.5rem;
   /* The gold is foil pressed into the black: a touch of its own glow */
   text-shadow: 0 0 1px rgba(201, 168, 109, 0.45);
 }
