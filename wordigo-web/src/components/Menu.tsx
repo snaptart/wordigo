@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useFeatures } from '../hooks/useFeatures';
+import { useAdminLevel } from '../hooks/useAdminLevel';
 import './Menu.css';
 
 interface MenuProps {
@@ -10,7 +11,7 @@ interface MenuProps {
 }
 
 /** Every page the menu leads to, in order. Defined once, here. */
-const MENU_ITEMS: Array<{ label: string; path: string; needsAccount?: boolean; needsPayments?: boolean }> = [
+const MENU_ITEMS: Array<{ label: string; path: string; needsAccount?: boolean; needsPayments?: boolean; needsAdmin?: boolean }> = [
   // The start screen: the way back to it from any page
   { label: 'home', path: '/' },
   { label: 'themed runs', path: '/themes' },
@@ -26,12 +27,16 @@ const MENU_ITEMS: Array<{ label: string; path: string; needsAccount?: boolean; n
   { label: 'set·tings', path: '/settings' },
   { label: 'help & tu·to·ri·al', path: '/help' },
   { label: 'a·bout de·find·able', path: '/about' },
+  // Only for an admin, of any level
+  { label: 'ad·min', path: '/admin', needsAdmin: true },
 ];
 
 const Menu: React.FC<MenuProps> = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const { user, isGuest, logOut } = useAuth();
   const features = useFeatures();
+  // Asked only once the menu is opened
+  const isAdmin = useAdminLevel(isOpen).level !== null;
 
   const [shouldRender, setShouldRender] = useState(isOpen);
   const [isAnimating, setIsAnimating] = useState(false);
@@ -115,7 +120,7 @@ const Menu: React.FC<MenuProps> = ({ isOpen, onClose }) => {
         )}
 
         <nav className="menu-nav" aria-label="Pages">
-          {MENU_ITEMS.filter(item => (!item.needsAccount || user) && (!item.needsPayments || features.payments)).map(item => (
+          {MENU_ITEMS.filter(item => (!item.needsAccount || user) && (!item.needsPayments || features.payments) && (!item.needsAdmin || isAdmin)).map(item => (
             <button key={item.path} className="menu-item" onClick={() => go(item.path)}>
               <span className="menu-item-text">{item.label}</span>
             </button>

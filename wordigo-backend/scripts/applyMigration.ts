@@ -35,6 +35,7 @@ export const MIGRATIONS = [
   'migrations/add_enthusiast_columns.sql',
   'migrations/add_stickiness_tables.sql',
   'migrations/add_plans.sql',
+  'migrations/add_admin.sql',
 ];
 
 /** Split a migration file into statements, dropping comments and blank lines. */

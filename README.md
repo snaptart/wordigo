@@ -101,6 +101,7 @@ npm run check:engagement -- <account> # review, bests, leaderboards, usage count
 npm run check:commerce -- <account> <account> # the plan gate, payment webhooks (made-up keys, no network), hint credits, the spare strike, classes
 npm run check:retired            # the bank holds no retired word: questions, pools, packs, the reveal, today's challenge (read-only; see docs/retire-words-runbook.md)
 npm run check:themes -- <account> # the themed runs: each theme's word list, one word per meaning, new words first, progress and completion from the lexicon
+npm run check:admin -- <owner> <editor> <viewer> <ordinary> # the admin section: hidden from everyone else, each level gets what it should, nothing personal comes out (local database only)
 
 cd wordigo-web
 npm run build                    # type-check and build

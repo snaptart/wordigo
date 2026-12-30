@@ -1,0 +1,285 @@
+/* ============================================
+   THE ADMIN SECTION
+
+   Plain and dense: tables, clear headings, no decoration. It uses the shared
+   tokens and fonts (styles/variables.css) so it reads as part of the same
+   site, without the dictionary-page treatment the player pages have.
+
+   Laid out for a laptop first; everything still works at 390 wide.
+   ============================================ */
+
+.admin {
+  min-height: 100vh;
+  background: var(--color-bg-main);
+  color: var(--color-text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+}
+
+/* ==================== HEADER AND NAVIGATION ==================== */
+
+.admin-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2) var(--spacing-5);
+  padding: var(--spacing-3) var(--spacing-5);
+  border-bottom: var(--border-width-base) solid var(--color-primary);
+}
+
+.admin-title {
+  font-family: var(--font-primary);
+  font-weight: var(--font-weight-bold);
+  font-size: var(--font-size-lg);
+  color: var(--color-text-black);
+  white-space: nowrap;
+}
+
+.admin-title-tag {
+  font-family: var(--font-ui);
+  font-weight: var(--font-weight-medium);
+  font-size: var(--font-size-xs);
+  letter-spacing: var(--letter-spacing-wider);
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+
+.admin-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1) var(--spacing-4);
+  flex: 1 1 auto;
+}
+
+.admin-nav-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-target);
+  padding: 0 var(--spacing-1);
+  color: var(--color-text-secondary);
+  text-decoration: none;
+  border-bottom: var(--border-width-base) solid transparent;
+}
+
+.admin-nav-link:hover {
+  color: var(--color-text-black);
+}
+
+.admin-nav-link.active {
+  color: var(--color-text-black);
+  font-weight: var(--font-weight-semibold);
+  border-bottom-color: var(--color-primary);
+}
+
+.admin-who {
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+/* ==================== PAGE ==================== */
+
+.admin-main {
+  max-width: var(--container-max-width-xl);
+  margin: 0 auto;
+  padding: var(--spacing-5) var(--spacing-5) var(--spacing-16);
+}
+
+.admin-page-title {
+  font-family: var(--font-primary);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-black);
+  margin-bottom: var(--spacing-4);
+}
+
+.admin-section {
+  margin-bottom: var(--spacing-8);
+}
+
+.admin-section-title {
+  font-family: var(--font-ui);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-black);
+  padding-bottom: var(--spacing-1);
+  margin-bottom: var(--spacing-3);
+  border-bottom: var(--border-width-thin) solid var(--color-border-medium);
+}
+
+.admin-note {
+  color: var(--color-text-secondary);
+  margin: calc(-1 * var(--spacing-1)) 0 var(--spacing-3);
+  max-width: 70ch;
+}
+
+/* ==================== STATES ==================== */
+
+.admin-loading,
+.admin-empty {
+  color: var(--color-text-secondary);
+  padding: var(--spacing-2) 0;
+}
+
+.admin-failed {
+  color: var(--color-error-dark);
+  padding: var(--spacing-2) 0;
+}
+
+/* Something is shown while a newer answer is on its way */
+.admin-stale {
+  opacity: 0.6;
+}
+
+.admin-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--color-text-black);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* ==================== FIGURES ==================== */
+
+.admin-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--spacing-3);
+}
+
+.admin-figure {
+  padding: var(--spacing-3);
+  border: var(--border-width-thin) solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+}
+
+.admin-figure dt {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.admin-figure dd {
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-black);
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-figure dd.admin-figure-note {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-normal);
+  color: var(--color-text-secondary);
+}
+
+.admin-figure.is-warn {
+  border-color: var(--color-orange);
+}
+
+.admin-figure.is-warn dd:not(.admin-figure-note) {
+  color: var(--color-error-dark);
+}
+
+/* ==================== TABLES ==================== */
+
+/* A wide table scrolls sideways inside its own box; the page does not */
+.admin-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-table caption {
+  text-align: left;
+  color: var(--color-text-secondary);
+  padding-bottom: var(--spacing-1);
+}
+
+.admin-table th,
+.admin-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: var(--spacing-1) var(--spacing-3) var(--spacing-1) 0;
+  border-bottom: var(--border-width-thin) solid var(--color-border-light);
+  white-space: nowrap;
+}
+
+.admin-table th {
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  border-bottom-color: var(--color-border-dark);
+}
+
+.admin-table .is-numeric {
+  text-align: right;
+}
+
+.admin-table .is-wide {
+  white-space: normal;
+  min-width: 14rem;
+  width: 100%;
+}
+
+.admin-table tbody tr:hover {
+  background: var(--color-bg-hover);
+}
+
+/* ==================== A NUMBER WITH A BAR ==================== */
+
+.admin-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 9rem;
+}
+
+.admin-bar-number {
+  min-width: 3.5rem;
+  text-align: right;
+}
+
+.admin-bar-track {
+  flex: 1 1 5rem;
+  min-width: 5rem;
+  height: 0.6rem;
+  background: var(--color-gray-100);
+}
+
+.admin-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--color-gray-600);
+}
+
+.admin-bar-fill.is-warn {
+  background: var(--color-orange);
+}
+
+/* ==================== NARROW SCREENS ==================== */
+
+@media (max-width: 640px) {
+  .admin-header {
+    padding: var(--spacing-2) var(--spacing-3);
+    gap: 0 var(--spacing-4);
+  }
+
+  .admin-nav {
+    order: 3;
+    flex-basis: 100%;
+  }
+
+  .admin-main {
+    padding: var(--spacing-4) var(--spacing-3) var(--spacing-12);
+  }
+
+  .admin-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

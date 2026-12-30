@@ -34,7 +34,8 @@ const SESSION_ID_KEY = 'wordigo_session_id';
 /** Fired on `window` when the login can no longer be refreshed and the player is now a guest. */
 export const AUTH_EXPIRED_EVENT = 'wordigo:auth-expired';
 
-const api = axios.create({
+/** The one connection to the server. Exported for the admin section, which has requests of its own (admin/adminApi.ts). */
+export const api = axios.create({
   baseURL: API_URL,
   headers: {
     'Content-Type': 'application/json',
@@ -453,6 +454,8 @@ export type CurrentUser = {
   name?: string;
   profilePicture?: string;
   total_points_all_time?: number;
+  /** Only for an admin: their level in the admin section */
+  adminLevel?: string;
 }
 
 export const getCurrentUser = async (): Promise<CurrentUser> => {
