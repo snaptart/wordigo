@@ -43,7 +43,9 @@ export default function AdminApp() {
           <span className="admin-title">de·find·able <span className="admin-title-tag">admin</span></span>
           <nav className="admin-nav" aria-label="Admin pages">
             {pages.map(page => (
-              <NavLink key={page.path} to={page.path} end={page.path === ''} className="admin-nav-link">
+              // The whole address, not one relative to the page being shown: under a "/*" route
+              // a relative link is worked out from wherever the admin already is
+              <NavLink key={page.path} to={page.path ? `/admin/${page.path}` : '/admin'} end={page.path === ''} className="admin-nav-link">
                 {page.label}
               </NavLink>
             ))}

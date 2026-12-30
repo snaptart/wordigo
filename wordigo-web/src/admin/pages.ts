@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 import Overview from './Overview';
+import Usage from './Usage';
 
 /**
  * Every admin page, in the order the navigation shows them. Defined once,
@@ -22,4 +23,5 @@ export interface AdminPage {
 
 export const ADMIN_PAGES: AdminPage[] = [
   { path: '', label: 'overview', level: 'viewer', Component: Overview },
+  { path: 'usage', label: 'usage', level: 'viewer', Component: Usage },
 ];

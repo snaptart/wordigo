@@ -26,6 +26,7 @@ import { ADMIN_LEVELS, AdminLevel, cleanLevel } from '../../src/admin/levels';
 import { generateAccessToken } from '../../src/utils/jwt';
 import { countChanges } from '../../src/services/adminService';
 import { MIGRATION_LIST } from '../../src/config/migrations';
+import { EVENTS } from '../../src/services/analyticsService';
 import { CURATION_RULES_VERSION } from '../../src/questionBank/curation';
 
 const args = process.argv.slice(2);
@@ -264,6 +265,47 @@ run(async () => {
       overview?.switches?.length > 0 && overview.switches.every((s: any) => typeof s.on === 'boolean' && s.variables.every((v: any) => Object.keys(v).every(key => ['name', 'set', 'optional'].includes(key)))));
     check('the count of accounts is the database\'s', overview?.totals?.accounts === (await prisma.users.count()), overview?.totals);
     check('games by guests and by accounts add up to all games', overview?.totals?.guestGames + overview?.totals?.accountGames === overview?.totals?.games, overview?.totals);
+
+    // ------------------------------------------------------------ usage
+
+    section('Usage, day by day');
+    const today = new Date().toISOString().slice(0, 10);
+    const usage14 = (await call('GET', '/admin/usage', tokens.viewer)).json.data;
+    const usage30 = (await call('GET', '/admin/usage?days=30', tokens.viewer)).json.data;
+    const usage90 = (await call('GET', '/admin/usage?days=90', tokens.viewer)).json.data;
+    const usageOdd = (await call('GET', '/admin/usage?days=7', tokens.viewer)).json.data;
+    const allTables = (usage: any): any[] => [...(usage?.events ?? []), ...(usage?.games ?? [])];
+
+    check('with no period asked for, it is the last 14 days, ending today in UTC',
+      usage14?.days === 14 && usage14.to === today && allTables(usage14).every(t => t.rows.length === 14 && t.rows[0].day === today), { days: usage14?.days, to: usage14?.to });
+    check('30 and 90 days can be asked for', usage30?.days === 30 && usage90?.days === 90 && allTables(usage90).every(t => t.rows.length === 90));
+    check('a period that is not offered is 14 days', usageOdd?.days === 14, usageOdd?.days);
+    check('there is a table for every kind of event that is counted', usage14?.events?.length === Object.keys(EVENTS).length, usage14?.events?.map((t: any) => t.title));
+    check('in every table, each day adds up to its total and each column to its',
+      allTables(usage90).length > 0 && allTables(usage90).every(t =>
+        t.rows.every((row: any) => row.total === row.counts.reduce((sum: number, n: number) => sum + n, 0))
+        && t.totals.every((total: number, i: number) => total === t.rows.reduce((sum: number, row: any) => sum + row.counts[i], 0))
+        && t.total === t.totals.reduce((sum: number, n: number) => sum + n, 0)));
+
+    const firstDay = usage90?.from;
+    const [{ n: gamesInPeriod }] = await prisma.$queryRawUnsafe<Array<{ n: number }>>(
+      `SELECT count(*)::int AS n FROM wordigo_games WHERE created_at >= $1::date`, firstDay);
+    const gameTable = (title: string) => usage90?.games?.find((t: any) => t.title === title);
+    check('games started is the number of games the database has for the period, whichever way it is split',
+      gameTable('games started, by mode')?.total === gamesInPeriod
+      && gameTable('games started, by who')?.total === gamesInPeriod
+      && gameTable('games finished and not')?.total === gamesInPeriod,
+      { database: gamesInPeriod, byMode: gameTable('games started, by mode')?.total, byWho: gameTable('games started, by who')?.total });
+    const [{ n: accountsInPeriod }] = await prisma.$queryRawUnsafe<Array<{ n: number }>>(
+      `SELECT count(*)::int AS n FROM users WHERE created_at >= $1::date`, firstDay);
+    check('new accounts is the number the database has for the period', gameTable('new accounts')?.total === accountsInPeriod, { database: accountsInPeriod, said: gameTable('new accounts')?.total });
+
+    const [{ n: opensCounted }] = await prisma.$queryRawUnsafe<Array<{ n: number }>>(
+      `SELECT COALESCE(sum(count), 0)::int AS n FROM analytics_events WHERE event = 'app_open' AND day >= $1::date`, firstDay);
+    // Opens may be counted while this runs (nothing else is using the copy, but allow for it)
+    const opensSaid = usage90?.events?.find((t: any) => t.title === 'opens')?.total;
+    check('opens is what the usage counts hold for the period', Math.abs(opensSaid - opensCounted) <= 2, { counted: opensCounted, said: opensSaid });
+    check('the two rates are given as a part of a whole', usage14?.rates?.length === 2 && usage14.rates.every((r: any) => r.part <= r.whole || r.whole === 0), usage14?.rates);
 
     // ------------------------------------------------------------ the record of changes
 

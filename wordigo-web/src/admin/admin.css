@@ -387,6 +387,64 @@
 /* Two tables side by side where there is room */
 .admin-columns {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr));
+  align-items: start;
   gap: var(--spacing-5) var(--spacing-8);
+}
+
+/* ==================== A CHOICE BETWEEN A FEW THINGS ==================== */
+
+.admin-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+  margin-bottom: var(--spacing-3);
+}
+
+.admin-choice-button {
+  min-height: var(--tap-target);
+  padding: 0 var(--spacing-4);
+  font: inherit;
+  color: var(--color-text-primary);
+  background: var(--color-bg-main);
+  border: var(--border-width-thin) solid var(--color-border-medium);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.admin-choice-button:hover {
+  border-color: var(--color-border-dark);
+}
+
+.admin-choice-button.is-chosen {
+  color: var(--color-white);
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* ==================== A TABLE WITH A NAME ==================== */
+
+.admin-table-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-black);
+  margin-bottom: var(--spacing-1);
+}
+
+.admin-table-total {
+  font-weight: var(--font-weight-normal);
+  color: var(--color-text-secondary);
+  margin-left: var(--spacing-2);
+}
+
+.admin-table-foot {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  padding-top: var(--spacing-1);
+}
+
+/* A short cell that stays on one line however narrow the screen. Last, so it wins over the wrapping above. */
+.admin-table .is-kept {
+  white-space: nowrap;
 }
