@@ -73,6 +73,7 @@ import { drawFromPool } from '../src/questionBank/draw';
 import { Collection, ALL_COLLECTIONS, DEFAULT_COLLECTION, CURATION_RULES_VERSION } from '../src/questionBank/curation';
 import { RETIRED_GROUPS, retirement } from '../src/questionBank/retiredWords';
 import { Lexicon } from '../src/questionBank/lexicon';
+import { DATABASE_STOP_BYTES } from '../src/config/limits';
 import {
   QUESTION_TYPES,
   QUESTION_TYPE_NOT_MEANING,
@@ -93,7 +94,7 @@ async function reclaim(table: 'wordigo_questions' | 'wordigo_question_options') 
 }
 
 /** Nothing more is written once the database is this big (the plan allows 512 MB). */
-const MAX_DATABASE_BYTES = 450 * 1024 * 1024;
+const MAX_DATABASE_BYTES = DATABASE_STOP_BYTES;
 
 interface Args {
   write: boolean;

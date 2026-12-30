@@ -25,6 +25,8 @@ import { adminEndpoints, adminRoutesInExpress } from '../../src/admin';
 import { ADMIN_LEVELS, AdminLevel, cleanLevel } from '../../src/admin/levels';
 import { generateAccessToken } from '../../src/utils/jwt';
 import { countChanges } from '../../src/services/adminService';
+import { MIGRATION_LIST } from '../../src/config/migrations';
+import { CURATION_RULES_VERSION } from '../../src/questionBank/curation';
 
 const args = process.argv.slice(2);
 const base = args.find(arg => arg.startsWith('http')) || 'http://localhost:3000/api';
@@ -218,6 +220,11 @@ run(async () => {
 
     section('Nothing personal comes out of the admin');
     const personal: string[] = [];
+    const secretsOut: string[] = [];
+    // Whatever this server holds that must not be shown (the script reads the same .env)
+    const secrets = Object.entries(process.env)
+      .filter(([name, value]) => /SECRET|KEY|PASSWORD|TOKEN|DATABASE_URL/i.test(name) && !/PUBLIC/i.test(name) && (value ?? '').length >= 8)
+      .map(([name, value]) => [name, value as string] as [string, string]);
     let looked = 0;
     for (const endpoint of endpoints.filter(e => e.method === 'GET' && !e.path.includes(':'))) {
       const out = await call('GET', addressOf(endpoint.path), tokens.owner);
@@ -229,8 +236,34 @@ run(async () => {
       for (const account of [owner, editor, viewer, ordinary]) {
         if (out.text.includes(account.email)) personal.push(`${endpoint.path}: the email of ${account.username}`);
       }
+      for (const [name, value] of secrets) {
+        if (out.text.includes(value)) secretsOut.push(`${endpoint.path}: the value of ${name}`);
+      }
     }
     check(`no email address, password hash or session id in any of the ${looked} pages of figures an owner can read`, personal.length === 0, personal);
+    check(`and the value of none of the ${secrets.length} secret settings this server has`, secretsOut.length === 0, secretsOut);
+
+    // ------------------------------------------------------------ the overview
+
+    section('The overview');
+    const overview = (await call('GET', '/admin/overview', tokens.viewer)).json.data;
+    const bankRows = await prisma.wordigo_questions.count();
+    const bankActive = await prisma.wordigo_questions.count({ where: { is_active: true } });
+    check('the database\'s size is given against the plan\'s 512 MB and the 450 MB line',
+      overview?.database?.bytes > 0 && overview.database.limitBytes === 512 * 1024 * 1024 && overview.database.stopBytes === 450 * 1024 * 1024, overview?.database);
+    check('the largest tables are listed, largest first',
+      overview?.database?.tables?.length > 0 && overview.database.tables.every((t: any, i: number, all: any[]) => i === 0 || all[i - 1].bytes >= t.bytes));
+    check('the question bank is counted as the database has it', overview?.bank?.total === bankRows && overview.bank.active === bankActive, { said: overview?.bank?.total, is: bankRows });
+    check('by kind and by band both add up to the whole',
+      overview?.bank?.byType?.reduce((sum: number, row: any) => sum + row.total, 0) === bankRows
+      && overview.bank.byBand.reduce((sum: number, row: any) => sum + row.total, 0) === bankRows);
+    check('the bank\'s rules version is given beside the code\'s', overview?.bank?.rulesVersion === CURATION_RULES_VERSION && overview.bank.codeRulesVersion === CURATION_RULES_VERSION, overview?.bank);
+    check('every migration the code needs is listed', overview?.migrations?.length === MIGRATION_LIST.length, overview?.migrations?.length);
+    check('and on this database each one is found applied', overview?.migrations?.every((m: any) => m.applied), overview?.migrations?.filter((m: any) => !m.applied));
+    check('each switch says whether its variables are set, and nothing else about them',
+      overview?.switches?.length > 0 && overview.switches.every((s: any) => typeof s.on === 'boolean' && s.variables.every((v: any) => Object.keys(v).every(key => ['name', 'set', 'optional'].includes(key)))));
+    check('the count of accounts is the database\'s', overview?.totals?.accounts === (await prisma.users.count()), overview?.totals);
+    check('games by guests and by accounts add up to all games', overview?.totals?.guestGames + overview?.totals?.accountGames === overview?.totals?.games, overview?.totals);
 
     // ------------------------------------------------------------ the record of changes
 

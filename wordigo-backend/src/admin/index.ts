@@ -6,5 +6,6 @@
  */
 
 import './endpoints/session';
+import './endpoints/overview';
 
 export { adminRouter, adminEndpoints, adminRoutesInExpress } from './router';

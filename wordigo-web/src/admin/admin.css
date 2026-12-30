@@ -189,8 +189,8 @@
   max-width: 100%;
 }
 
+/* As wide as what is in it, unless a column is there to take the room that is left */
 .admin-table {
-  width: 100%;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
 }
@@ -221,10 +221,22 @@
   text-align: right;
 }
 
+.admin-table.has-wide {
+  width: 100%;
+}
+
 .admin-table .is-wide {
   white-space: normal;
   min-width: 14rem;
   width: 100%;
+}
+
+/* A second line in a cell, said more quietly */
+.admin-cell-note {
+  display: block;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  white-space: normal;
 }
 
 .admin-table tbody tr:hover {
@@ -282,4 +294,99 @@
   .admin-figures {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  /* Words wrap so that more columns fit; numbers stay on one line */
+  .admin-table th,
+  .admin-table td {
+    white-space: normal;
+    padding-right: var(--spacing-2);
+  }
+
+  .admin-table .is-numeric,
+  .admin-bar-number {
+    white-space: nowrap;
+  }
+
+  .admin-table .is-wide {
+    min-width: 9rem;
+  }
+
+  .admin-code {
+    overflow-wrap: anywhere;
+  }
+
+  .admin-bar {
+    min-width: 7rem;
+  }
+
+  .admin-bar-track {
+    min-width: 3rem;
+    flex-basis: 3rem;
+  }
+}
+
+/* ==================== A METER, AND ON / OFF ==================== */
+
+.admin-meter {
+  position: relative;
+  height: 1rem;
+  max-width: 36rem;
+  background: var(--color-gray-100);
+  margin: var(--spacing-2) 0;
+}
+
+.admin-meter-fill {
+  display: block;
+  height: 100%;
+  background: var(--color-gray-600);
+}
+
+.admin-meter-fill.is-warn {
+  background: var(--color-orange);
+}
+
+/* The point short of full that matters: a line across the bar */
+.admin-meter-mark {
+  position: absolute;
+  top: -0.25rem;
+  bottom: -0.25rem;
+  width: var(--border-width-base);
+  background: var(--color-primary);
+}
+
+.admin-state {
+  font-weight: var(--font-weight-semibold);
+}
+
+.admin-state.is-on {
+  color: var(--color-success-dark);
+}
+
+.admin-state.is-off {
+  color: var(--color-text-tertiary);
+  font-weight: var(--font-weight-normal);
+}
+
+.admin-state.is-missing {
+  color: var(--color-error-dark);
+}
+
+/* A short list inside a table cell (the variables behind a switch) */
+.admin-inline-list {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--spacing-3);
+}
+
+.admin-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--font-size-xs);
+}
+
+/* Two tables side by side where there is room */
+.admin-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--spacing-5) var(--spacing-8);
 }
