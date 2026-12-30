@@ -14,6 +14,7 @@ import * as playerController from '../controllers/playerController';
 import * as engagementController from '../controllers/engagementController';
 import * as commerceController from '../controllers/commerceController';
 import { requireAuth, optionalAuth } from '../middleware/auth';
+import { adminRouter } from '../admin';
 
 const router = Router();
 
@@ -108,5 +109,9 @@ router.get('/categories/groups', categoryController.getCategoryGroups); // Simpl
 router.get('/categories/groups/:groupKey', categoryController.getCategoryGroup); // Specific group details
 router.get('/categories/lexdomains', categoryController.getLexdomains); // Advanced mode lexdomains
 router.post('/categories/expand', categoryController.expandGroupKeys); // Expand group keys to lexdomains
+
+// The admin section. Every endpoint under it is behind one check (admin/router.ts); to anyone
+// who is not an admin it answers as an address that does not exist.
+router.use('/admin', adminRouter);
 
 export default router;
