@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { getOverview } from './adminApi';
 import type { Overview as OverviewData } from './adminApi';
 import { megabytes, number, percent, useAdminData, when } from './admin';
@@ -178,6 +179,25 @@ export default function Overview() {
       <Load from={overview}>
         {data => (
           <>
+            <Section title="words waiting on a decision">
+              {data.review ? (
+                <Figures
+                  items={[
+                    {
+                      label: 'waiting',
+                      value: <Link to="/admin/words" className="admin-figure-link">{number(data.review.waiting)}</Link>,
+                      note: `of ${number(data.review.total)} put up for review`,
+                      warn: data.review.waiting > 0,
+                    },
+                    { label: 'retired by a decision', value: number(data.review.retired) },
+                    { label: 'kept', value: number(data.review.kept) },
+                  ]}
+                />
+              ) : (
+                <p className="admin-empty">the review has not been set up in this database yet (the word_decisions table is not there)</p>
+              )}
+            </Section>
+
             <Section title="the database">
               {data.database ? <Database database={data.database} /> : NOT_AVAILABLE}
             </Section>

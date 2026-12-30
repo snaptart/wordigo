@@ -21,6 +21,8 @@ import { ALL_PACKS, MIN_PACK_WORDS, PACK_RUN_LENGTH, PackDefinition, PackRoot, f
 import { PackWord, WordStatus, packProgress } from '../game/packRun';
 import { canUse } from './planService';
 import { getWordStatuses } from './lexiconService';
+import { isRetiredSense, retirementStamp } from '../questionBank/retiredWords';
+import { retirementsUpToDate } from './retirementService';
 
 /** How deep under a concept to look. WordNet's trees are rarely deeper. */
 const MAX_DEPTH = 8;
@@ -35,6 +37,8 @@ export interface ResolvedPackWord extends PackWord {
 interface Resolved {
   words: ResolvedPackWord[];
   at: number;
+  /** The admin's retirement decisions in force when this was worked out */
+  stamp: string;
 }
 
 const resolved = new Map<string, Resolved>();
@@ -123,11 +127,18 @@ export async function getPackWords(key: string): Promise<ResolvedPackWord[]> {
   const pack = findPack(key);
   if (!pack) return [];
 
-  const known = resolved.get(key);
-  if (known && Date.now() - known.at < REMEMBER_FOR_MS) return known.words;
+  // A word retired in the admin leaves every pack, and one brought back
+  // returns: what was worked out under other decisions is worked out again
+  await retirementsUpToDate();
+  const stamp = retirementStamp();
 
-  const words = await resolvePackWords(pack);
-  resolved.set(key, { words, at: Date.now() });
+  const known = resolved.get(key);
+  if (known && known.stamp === stamp && Date.now() - known.at < REMEMBER_FOR_MS) return known.words;
+
+  // A retired word's question is switched off, so the query leaves it out;
+  // the filter is for the moment between a decision and that switch
+  const words = (await resolvePackWords(pack)).filter(word => !isRetiredSense(word.senseId));
+  resolved.set(key, { words, at: Date.now(), stamp });
   return words;
 }
 

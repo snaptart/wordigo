@@ -1,6 +1,8 @@
 import type { ComponentType } from 'react';
 import Overview from './Overview';
 import Usage from './Usage';
+import Review from './Review';
+import Inspector from './Inspector';
 
 /**
  * Every admin page, in the order the navigation shows them. Defined once,
@@ -24,4 +26,7 @@ export interface AdminPage {
 export const ADMIN_PAGES: AdminPage[] = [
   { path: '', label: 'overview', level: 'viewer', Component: Overview },
   { path: 'usage', label: 'usage', level: 'viewer', Component: Usage },
+  // Reading these needs the viewer level; the controls that decide a word are shown to an editor
+  { path: 'words', label: 'word review', level: 'viewer', Component: Review },
+  { path: 'lookup', label: 'word inspector', level: 'viewer', Component: Inspector },
 ];

@@ -28,6 +28,7 @@
     "check:admin": "ts-node --transpile-only scripts/checks/adminRules.ts",
     "push:keys": "ts-node --transpile-only scripts/pushKeys.ts",
     "events:summary": "ts-node --transpile-only scripts/eventsSummary.ts",
+    "review:import": "ts-node --transpile-only scripts/importReview.ts",
     "test": "node --require ts-node/register/transpile-only --test \"src/**/*.test.ts\"",
     "migrate:mysql": "ts-node scripts/migrateFromMySQL.ts",
     "compute:difficulty": "ts-node scripts/computeDifficulty.ts",

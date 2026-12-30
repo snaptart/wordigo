@@ -24,11 +24,25 @@
  *
  * Before the bank is rebuilt under rules version 3 this check fails: that is
  * the point of it.
+ *
+ * TWO SOURCES. A word is retired by the built-in list, or by a decision made
+ * in the admin (the word_decisions table). Both are checked, but not in the
+ * same way everywhere, because they reach the game differently:
+ *
+ *   built in      the bank is built without it, so it must be nowhere in the
+ *                 stored bank: not a question, not in a pool, not an option.
+ *   a decision    takes effect without a rebuild. Its questions are switched
+ *                 off, which is checked as for the built-in list. It stays in
+ *                 the stored pools until the next rebuild and is left out
+ *                 each time a question is drawn, so what is checked is that
+ *                 it is never drawn.
  */
 
 import { prisma, section, check, note, run } from './support';
 import { CURATION_RULES_VERSION, isOffensiveDefinition } from '../../src/questionBank/curation';
-import { RETIRED_WORDS, RETIRED_MEANINGS, retirement, retiredWordIn } from '../../src/questionBank/retiredWords';
+import { RETIRED_WORDS, RETIRED_MEANINGS, retirement, retiredWordIn, isRetiredSense, retirementStamp } from '../../src/questionBank/retiredWords';
+import { retirementsUpToDate } from '../../src/services/retirementService';
+import { getBankQuestions } from '../../src/services/questionBankService';
 import { ALL_PACKS } from '../../src/packs';
 import { getPackSenseIds } from '../../src/services/packService';
 import { loadOptionDetails } from '../../src/services/optionDetailService';
@@ -49,14 +63,23 @@ const SENSE_JOINS = `JOIN words w ON w.wordid = s.wordid
        JOIN synsets sy ON sy.synsetid = s.synsetid
        LEFT JOIN casedwords cw ON cw.casedwordid = s.casedwordid AND s.casedwordid > 0`;
 
-const isRetiredRow = (row: SenseRow) => retirement({ lemma: row.lemma, cased: row.cased, pos: row.pos, definition: row.definition }) !== null;
+const entryFor = (row: SenseRow) => retirement({ lemma: row.lemma, cased: row.cased, pos: row.pos, definition: row.definition });
+/** Retired by anything: the built-in list or a decision made in the admin */
+const isRetiredRow = (row: SenseRow) => entryFor(row) !== null;
+/** Retired by the built-in list (an entry with no decision behind it) */
+const isBuiltInRow = (row: SenseRow) => { const entry = entryFor(row); return entry !== null && entry.decision === undefined; };
 const label = (row: SenseRow) => `${row.cased || row.lemma} (${row.pos}): ${row.definition.slice(0, 60)}`;
 const sample = (rows: SenseRow[], most = 12) => rows.slice(0, most).map(label);
 
 run(async () => {
+  // The decisions made in the admin, as they stand now (none, if the table is not there)
+  await retirementsUpToDate({ now: true });
+  const decisions = retirementStamp() ? retirementStamp().split(',').length : 0;
+
   // ------------------------------------------------------------ the list against the dictionary
 
   section('The retired list');
+  note(`${decisions} decision(s) made in the admin retire a word or a meaning, besides the built-in list`);
   // Every sense in the dictionary that the list retires: a retired word in any meaning, or a retired meaning under any word
   const words = RETIRED_WORDS.map(entry => entry.word);
   const candidates = await prisma.$queryRawUnsafe<SenseRow[]>(
@@ -121,12 +144,38 @@ run(async () => {
        JOIN senses s ON s.senseid = used.senseid ${SENSE_JOINS}`
   );
   note(`${pooled.length.toLocaleString()} different senses are stored in pools`);
-  const retiredPooled = pooled.filter(isRetiredRow);
-  check('no stored pool holds a retired word or meaning', retiredPooled.length === 0, {
+  const retiredPooled = pooled.filter(isBuiltInRow);
+  check('no stored pool holds a word or meaning of the built-in list', retiredPooled.length === 0, {
     count: retiredPooled.length,
     questionsAffected: retiredPooled.reduce((sum, row) => sum + row.used_by, 0),
     some: sample(retiredPooled),
   });
+
+  // Retired by a decision: still stored, until the next rebuild, and left out whenever a question is drawn
+  const decidedPooled = pooled.filter(row => isRetiredRow(row) && !isBuiltInRow(row));
+  const unknownToTheDraw = decidedPooled.filter(row => !isRetiredSense(row.senseid));
+  check(`every pooled sense a decision retires is one the draw knows to leave out (${decidedPooled.length} such)`, unknownToTheDraw.length === 0, sample(unknownToTheDraw));
+  if (decidedPooled.length > 0) {
+    const holders = await prisma.$queryRawUnsafe<Array<{ senseid: number; question_type: string }>>(
+      `SELECT senseid, question_type FROM wordigo_questions
+        WHERE is_active AND (distractor_sense_ids || answer_sense_ids) && $1::int[]
+        ORDER BY senseid LIMIT 25`,
+      decidedPooled.map(row => row.senseid)
+    );
+    const drawn: string[] = [];
+    let draws = 0;
+    for (const holder of holders) {
+      for (let i = 0; i < 8; i++) {
+        const [question] = await getBankQuestions({ count: 1, onlySenseIds: [holder.senseid], questionType: holder.question_type });
+        if (!question) continue;
+        draws++;
+        for (const option of [question.correctWord, ...question.wrongWords]) {
+          if (isRetiredSense(option.senseid)) drawn.push(`${option.word} (for sense ${holder.senseid})`);
+        }
+      }
+    }
+    check(`questions whose stored pool holds one never draw it (${holders.length} questions, ${draws} draws)`, drawn.length === 0, drawn.slice(0, 12));
+  }
   const offensivePooled = pooled.filter(row => isOffensiveDefinition(row.definition));
   check('no stored pool holds a definition the "offensive" check refuses', offensivePooled.length === 0, { count: offensivePooled.length, some: sample(offensivePooled) });
 
@@ -135,11 +184,13 @@ run(async () => {
     `SELECT senseid, payload->>'word' AS word, payload->>'pos' AS pos, payload->>'definition' AS definition
        FROM wordigo_question_options`
   );
-  const retiredOptions = options.filter(option =>
-    retiredSenseIds.has(option.senseid)
-    || retirement({ lemma: option.word.toLowerCase(), cased: option.word, pos: option.pos, definition: option.definition }) !== null
-  );
-  check('no stored answer option is a retired word or meaning', retiredOptions.length === 0, {
+  // (An option a decision retires stays stored until the next rebuild; it is the draw that leaves it out, as above)
+  const retiredOptions = options.filter(option => {
+    if (retiredSenseIds.has(option.senseid)) return true;
+    const entry = retirement({ lemma: option.word.toLowerCase(), cased: option.word, pos: option.pos, definition: option.definition });
+    return entry !== null && entry.decision === undefined;
+  });
+  check('no stored answer option is a word or meaning of the built-in list', retiredOptions.length === 0, {
     count: retiredOptions.length,
     some: retiredOptions.slice(0, 12).map(option => `${option.word} (${option.pos})`),
   });
@@ -152,7 +203,7 @@ run(async () => {
     check(`${pack.key}: lists no retired word`, listed.length === 0, listed);
 
     const senseIds = await getPackSenseIds(pack.key);
-    const drawn = senseIds.filter(senseId => retiredSenseIds.has(senseId));
+    const drawn = senseIds.filter(senseId => retiredSenseIds.has(senseId) || isRetiredSense(senseId));
     check(`${pack.key}: draws no retired word (${senseIds.length} words)`, drawn.length === 0, sample(retiredSenses.filter(row => drawn.includes(row.senseid))));
   }
 
@@ -215,6 +266,9 @@ run(async () => {
     const ids = (row.questions ?? []).flatMap(question => [question.senseId, ...(question.wrongSenseIds ?? [])]);
     const held = ids.filter(senseId => retiredSenseIds.has(senseId));
     check(`the challenge stored for ${row.day} holds no retired word`, held.length === 0, sample(retiredSenses.filter(sense => held.includes(sense.senseid))));
+    // A day already chosen is left as it was when a word is retired in the admin, so that everyone gets the same game
+    const decided = ids.filter(senseId => isRetiredSense(senseId)).length;
+    if (decided > 0) note(`the challenge stored for ${row.day} holds ${decided} sense(s) retired in the admin after it was chosen: left as it is, by design`);
     if (held.length > 0) {
       note('It was chosen before the bank was rebuilt, and is kept as chosen so the day stays the same game for everyone.');
       note('It is gone at the next UTC midnight. To change it sooner, see "Today\'s daily challenge" in docs/retire-words-runbook.md.');

@@ -38,6 +38,18 @@
  * is typed into it. So are the lexicons and histories players already have.
  *
  * `npm run check:retired` proves the bank holds none of them.
+ *
+ * DECISIONS. The lists in this file are the built-in ones: in version
+ * control, and what the unit tests rest on. The admin section adds to them.
+ * A word or meaning the owner retires there is a row in the word_decisions
+ * table, and services/retirementService.ts hands those rows to this file
+ * (useRetirementDecisions). From then on every question asked here - is this
+ * retired? - is answered from both, by the same functions as before. Nothing
+ * else needs to know there are two sources. A built-in entry cannot be
+ * changed from the admin.
+ *
+ * A decision takes effect in the running game without the bank being
+ * rebuilt: see retirementService.ts for how.
  */
 
 export type RetiredGroup = 'slur' | 'dated racial term' | 'dated disability term';
@@ -48,9 +60,12 @@ export const RETIRED_GROUPS: RetiredGroup[] = ['slur', 'dated racial term', 'dat
 export interface RetiredWord {
   /** Lower case, as the dictionary lists it */
   word: string;
-  group: RetiredGroup;
+  /** One of RETIRED_GROUPS for a built-in entry; whatever group the review gave it for a decision */
+  group: string;
   /** Why, in a line: what the dictionary or common use says of it, and how the bank came to ask it */
   reason: string;
+  /** For an entry that is a decision made in the admin: its row in word_decisions. Absent for a built-in entry. */
+  decision?: number;
 }
 
 /** One meaning retired, for every word that carries it. */
@@ -59,10 +74,12 @@ export interface RetiredMeaning {
   definition: string;
   /** Part of speech the meaning has: n, v, a (adjectives of both kinds) or r */
   pos: 'n' | 'v' | 'a' | 'r';
-  group: RetiredGroup;
+  group: string;
   reason: string;
   /** The words that carry it, for the reader; the definition is what is matched */
   words: string[];
+  /** For an entry that is a decision made in the admin: its row in word_decisions. Absent for a built-in entry. */
+  decision?: number;
 }
 
 const SLUR_BY_THE_DICTIONARY = 'the dictionary marks it';
@@ -195,12 +212,68 @@ const PHRASES_LEFT_ALONE = new Set([
   'ecce homo', // Latin: "behold the man"
 ]);
 
-const wordByName = new Map(RETIRED_WORDS.map(entry => [entry.word, entry]));
-const meaningByDefinition = new Map(RETIRED_MEANINGS.map(entry => [meaningKey(entry.pos, entry.definition), entry]));
-
 function meaningKey(pos: string, definition: string): string {
   // Adjectives come as heads ('a') and satellites ('s'); to a player they are one part of speech
   return `${pos === 's' ? 'a' : pos}:${definition.trim().toLowerCase()}`;
+}
+
+/** The decisions made in the admin, as services/retirementService.ts reads them from the database. */
+export interface RetirementDecisions {
+  words: RetiredWord[];
+  meanings: RetiredMeaning[];
+  /**
+   * Every sense those words and meanings cover, worked out when each decision
+   * was made. The bank's stored pools hold senses by id, so this is how a pool
+   * is asked about (isRetiredSense).
+   */
+  senseIds: number[];
+  /** Changes whenever the decisions do: for anything that remembers an answer and must know when to forget it */
+  stamp: string;
+}
+
+const NO_DECISIONS: RetirementDecisions = { words: [], meanings: [], senseIds: [], stamp: '' };
+
+// What is retired now: the built-in lists, plus the decisions last handed over
+let wordByName = new Map<string, RetiredWord>();
+let meaningByDefinition = new Map<string, RetiredMeaning>();
+let decidedSenses = new Set<number>();
+let decisionStamp = '';
+
+/**
+ * Take the decisions made in the admin into account, from now on. Called by
+ * retirementService with what the database holds; called with nothing, the
+ * built-in lists stand alone. Where a decision and a built-in entry are about
+ * the same word or meaning, the built-in entry is the one that answers.
+ */
+export function useRetirementDecisions(decisions: RetirementDecisions = NO_DECISIONS): void {
+  wordByName = new Map([
+    ...decisions.words.map(entry => [entry.word.trim().toLowerCase(), entry] as [string, RetiredWord]),
+    ...RETIRED_WORDS.map(entry => [entry.word, entry] as [string, RetiredWord]),
+  ]);
+  meaningByDefinition = new Map([
+    ...decisions.meanings.map(entry => [meaningKey(entry.pos, entry.definition), entry] as [string, RetiredMeaning]),
+    ...RETIRED_MEANINGS.map(entry => [meaningKey(entry.pos, entry.definition), entry] as [string, RetiredMeaning]),
+  ]);
+  decidedSenses = new Set(decisions.senseIds);
+  decisionStamp = decisions.stamp;
+}
+
+useRetirementDecisions();
+
+/** Changes whenever the decisions in force do. */
+export function retirementStamp(): string {
+  return decisionStamp;
+}
+
+/**
+ * Is this sense one that a decision made in the admin retires?
+ *
+ * For asking about a sense known only by its id: an entry in a stored pool.
+ * (Built-in retirements are not in it: a pool never holds those, because the
+ * bank is built without them.)
+ */
+export function isRetiredSense(senseId: number): boolean {
+  return decidedSenses.has(senseId);
 }
 
 /** What is known about a word in one meaning, for deciding whether it is retired. */
@@ -222,8 +295,12 @@ export interface RetirementCheck {
  * Madre Oriental" is a name, not a use of the word.
  */
 export function retiredWordIn(lemma: string, cased?: string | null): RetiredWord | undefined {
+  return findWordIn(wordByName, lemma, cased);
+}
+
+function findWordIn<T>(retired: Map<string, T>, lemma: string, cased?: string | null): T | undefined {
   const word = lemma.trim().toLowerCase();
-  const whole = wordByName.get(word);
+  const whole = retired.get(word);
   if (whole) return whole;
 
   if (PHRASES_LEFT_ALONE.has(word)) return undefined;
@@ -232,10 +309,24 @@ export function retiredWordIn(lemma: string, cased?: string | null): RetiredWord
   const parts = word.split(/[^a-z]+/).filter(Boolean);
   if (parts.length < 2) return undefined;
   for (const part of parts) {
-    const entry = wordByName.get(part);
+    const entry = retired.get(part);
     if (entry) return entry;
   }
   return undefined;
+}
+
+/**
+ * Would retiring `word` retire this dictionary entry? True for the word
+ * itself and for a phrase with the word in it, by the same rule retiredWordIn
+ * applies. For working out what a decision covers before it is made.
+ */
+export function wordCovers(word: string, lemma: string, cased?: string | null): boolean {
+  return findWordIn(new Map([[word.trim().toLowerCase(), true]]), lemma, cased) === true;
+}
+
+/** Are these two the same meaning, as retiredMeaning matches them? */
+export function sameMeaning(pos: string, definition: string, otherPos: string, otherDefinition: string): boolean {
+  return meaningKey(pos, definition) === meaningKey(otherPos, otherDefinition);
 }
 
 /** The retired meaning a definition is, or undefined. */

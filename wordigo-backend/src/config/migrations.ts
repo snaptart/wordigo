@@ -80,6 +80,7 @@ export const MIGRATION_LIST: Migration[] = [
     file: 'migrations/add_admin.sql',
     adds: [{ table: 'admin_changes' }, ...columns('users', 'admin_level')],
   },
+  { file: 'migrations/add_word_decisions.sql', adds: [{ table: 'word_decisions' }] },
 ];
 
 /** The files, in the order they are run. */

@@ -18,7 +18,9 @@
 import prisma from '../utils/prisma';
 import type { BankOption } from '../questionBank/generator';
 import { ALL_COLLECTIONS } from '../questionBank/curation';
-import { drawFromPool, DISTRACTORS_PER_QUESTION } from '../questionBank/draw';
+import { drawFromPool, poolInPlay, DISTRACTORS_PER_QUESTION } from '../questionBank/draw';
+import { isRetiredSense } from '../questionBank/retiredWords';
+import { retirementsUpToDate } from './retirementService';
 import { rebuildPronunciationData } from '../utils/pronunciationBuilder';
 import {
   QUESTION_TYPE_DEFINITION,
@@ -97,8 +99,13 @@ function pickOne<T>(items: T[]): T {
  * Null if the row does not have what its type needs.
  */
 function drawQuestion(row: QuestionRow, questionType: string): DrawnQuestion | null {
-  const pool = row.distractor_sense_ids.map((senseId, i) => ({ senseId, strategy: row.distractor_strategies[i] }));
-  const answers = row.answer_sense_ids ?? [];
+  // A word retired since the bank was built is still in the stored pools: it is left out here
+  const pool = poolInPlay(
+    row.distractor_sense_ids.map((senseId, i) => ({ senseId, strategy: row.distractor_strategies[i] })),
+    entry => entry.senseId,
+    isRetiredSense
+  );
+  const answers = poolInPlay(row.answer_sense_ids ?? [], senseId => senseId, isRetiredSense);
 
   if (questionType === QUESTION_TYPE_NOT_MEANING) {
     // Three real meanings (the word's own sense and two more) and one that is not
@@ -142,6 +149,9 @@ export async function getBankQuestions(request: BankQuestionRequest): Promise<Se
   }
 
   try {
+    // The words retired in the admin, no more than a minute old (nothing is read when they are)
+    await retirementsUpToDate();
+
     const chosen = new Map<number, QuestionRow>();
 
     // Ask for more than needed: two random points can land on the same row

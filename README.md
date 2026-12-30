@@ -62,7 +62,7 @@ VITE_API_URL=http://localhost:3000/api npm run dev
 
 ## Database changes
 
-Schema changes are plain SQL files in `wordigo-backend/migrations/`, written to be additive and safe to re-run. The ones the current code needs are listed, in order, in `scripts/applyMigration.ts`.
+Schema changes are plain SQL files in `wordigo-backend/migrations/`, written to be additive and safe to re-run. The ones the current code needs are listed, in order, in `src/config/migrations.ts`, each with the tables and columns it adds. The admin's overview page reads that list to say whether the database is behind the code, so a new migration is added there, with what it adds; a unit test fails if the list and the SQL disagree.
 
 ```bash
 cd wordigo-backend
@@ -99,9 +99,9 @@ npm run check:types              # the other kinds of question, each checked aga
 npm run check:extras -- <account> # placement, risk words, themed runs, the lexicon and the vocabulary estimate
 npm run check:engagement -- <account> # review, bests, leaderboards, usage counts, and that Google sign-in and the reminder stay off without their keys
 npm run check:commerce -- <account> <account> # the plan gate, payment webhooks (made-up keys, no network), hint credits, the spare strike, classes
-npm run check:retired            # the bank holds no retired word: questions, pools, packs, the reveal, today's challenge (read-only; see docs/retire-words-runbook.md)
+npm run check:retired            # the bank holds no retired word, built in or retired in the admin: questions, pools, packs, the reveal, today's challenge (read-only; see docs/retire-words-runbook.md)
 npm run check:themes -- <account> # the themed runs: each theme's word list, one word per meaning, new words first, progress and completion from the lexicon
-npm run check:admin -- <owner> <editor> <viewer> <ordinary> # the admin section: hidden from everyone else, each level gets what it should, nothing personal comes out (local database only)
+npm run check:admin -- <owner> <editor> <viewer> <ordinary> # the admin section: hidden from everyone else, each level gets what it should, nothing personal comes out, and a word retired there leaves the game and comes back (local database only; needs the review file loaded)
 
 cd wordigo-web
 npm run build                    # type-check and build
