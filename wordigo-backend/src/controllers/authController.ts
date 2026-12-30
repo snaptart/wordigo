@@ -15,6 +15,7 @@ import {
   getUserById
 } from '../services/authService';
 import { ApiResponse, RegisterRequest, LoginRequest } from '../types';
+import { getAdminLevel } from '../services/adminService';
 
 
 /**
@@ -225,10 +226,14 @@ export async function getCurrentUser(req: Request, res: Response) {
       } as ApiResponse<null>);
     }
 
+    // An admin is told their level, so the app can show the way in. Everyone else's reply is as it was.
+    const adminLevel = await getAdminLevel(userId);
+    const data = adminLevel ? { ...user, adminLevel } : user;
+
     return res.json({
       success: true,
-      data: user
-    } as ApiResponse<typeof user>);
+      data
+    } as ApiResponse<typeof data>);
 
   } catch (error: any) {
     console.error('Get current user error:', error);

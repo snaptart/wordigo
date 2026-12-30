@@ -176,8 +176,17 @@ When you are done, clear the variable holding the database address: `$env:PGURL 
 
 ## Later: retiring more words, or putting one back
 
-`docs/word-review.csv` lists the words that were not retired and want a decision: the borderline ones,
-sexual vocabulary and obscenities. To act on it:
+**Since the admin section, this is done on a page, not here.** The words that were not retired and want a
+decision (the borderline ones, sexual vocabulary and obscenities, from `docs/word-review.csv`) are on the
+admin's word review page, `/admin/words`. A word retired there leaves the game within a minute, with no
+rebuild, and can be brought back from the same page. Any other word can be retired from the word inspector,
+`/admin/lookup`. See "The admin section" in `wordigo-backend/README.md`.
+
+A rebuild reads those decisions as well as the list in the code: a word retired in the admin is left out of the
+rebuilt bank and is not reported as a word lost. After such a rebuild the word has no questions, so undoing
+the decision does not bring it back until a rebuild run with `--allow-word-changes`.
+
+The steps below are for the built-in list in the code, which is still how to retire a word for good:
 
 1. Add the word (every sense) to `RETIRED_WORDS`, or one meaning to `RETIRED_MEANINGS`, in
    `wordigo-backend/src/questionBank/retiredWords.ts`, with its group and reason. To put a word back, delete

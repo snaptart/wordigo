@@ -20,35 +20,11 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 import prisma from '../src/utils/prisma';
+// The list of migrations (add new files to the end of it) and the statement
+// splitter live with the code, because the admin's overview reads them too
+import { MIGRATIONS, splitStatements } from '../src/config/migrations';
 
-/**
- * The migrations the current code needs, oldest first. All are additive: new
- * tables, or new columns that are nullable or have a default. Add new files
- * to the end.
- */
-export const MIGRATIONS = [
-  'migrations/add_gameplay_columns.sql',
-  'migrations/add_guest_selection.sql',
-  'migrations/add_game_mode.sql',
-  'migrations/add_timed_modes.sql',
-  'migrations/add_question_types.sql',
-  'migrations/add_enthusiast_columns.sql',
-  'migrations/add_stickiness_tables.sql',
-  'migrations/add_plans.sql',
-];
-
-/** Split a migration file into statements, dropping comments and blank lines. */
-export function splitStatements(sql: string): string[] {
-  const withoutComments = sql
-    .split(/\r?\n/)
-    .map(line => line.replace(/--.*$/, ''))
-    .join('\n');
-
-  return withoutComments
-    .split(/;\s*(?:\n|$)/)
-    .map(statement => statement.trim())
-    .filter(statement => statement.length > 0);
-}
+export { MIGRATIONS, splitStatements };
 
 async function runFile(file: string, apply: boolean) {
   const statements = splitStatements(fs.readFileSync(path.resolve(file), 'utf8'));

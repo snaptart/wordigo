@@ -71,8 +71,10 @@ import { generateQuestionBank, BankQuestion, BankOption, QUESTION_TYPE_DEFINITIO
 import { createRng } from '../src/questionBank/distractors';
 import { drawFromPool } from '../src/questionBank/draw';
 import { Collection, ALL_COLLECTIONS, DEFAULT_COLLECTION, CURATION_RULES_VERSION } from '../src/questionBank/curation';
-import { RETIRED_GROUPS, retirement } from '../src/questionBank/retiredWords';
+import { RETIRED_GROUPS, retirement, retirementStamp } from '../src/questionBank/retiredWords';
+import { retirementsUpToDate } from '../src/services/retirementService';
 import { Lexicon } from '../src/questionBank/lexicon';
+import { DATABASE_STOP_BYTES } from '../src/config/limits';
 import {
   QUESTION_TYPES,
   QUESTION_TYPE_NOT_MEANING,
@@ -93,7 +95,7 @@ async function reclaim(table: 'wordigo_questions' | 'wordigo_question_options') 
 }
 
 /** Nothing more is written once the database is this big (the plan allows 512 MB). */
-const MAX_DATABASE_BYTES = 450 * 1024 * 1024;
+const MAX_DATABASE_BYTES = DATABASE_STOP_BYTES;
 
 interface Args {
   write: boolean;
@@ -350,8 +352,10 @@ function sortRemovedWords(lexicon: Lexicon, removedSenseIds: number[]): { retire
 
   const retired = removedSenseIds.length - others.length;
   console.log(`\nWords that would leave the bank: ${removedSenseIds.length.toLocaleString()}`);
-  console.log(`  retired (src/questionBank/retiredWords.ts): ${retired.toLocaleString()}`);
-  for (const group of RETIRED_GROUPS) {
+  console.log(`  retired (src/questionBank/retiredWords.ts, and decisions made in the admin): ${retired.toLocaleString()}`);
+  // The built-in groups first, then whatever groups the admin's decisions are filed under
+  const groups = [...RETIRED_GROUPS, ...Array.from(byGroup.keys()).filter(group => !(RETIRED_GROUPS as string[]).includes(group)).sort()];
+  for (const group of groups) {
     const words = (byGroup.get(group) ?? []).sort();
     if (words.length > 0) console.log(`    ${group} (${words.length}): ${words.join(', ')}`);
   }
@@ -546,6 +550,14 @@ async function main() {
   console.log(`Collections: ${args.collections.join(', ')}`);
   console.log(`Question types: ${args.types.join(', ')}`);
   console.log(args.write ? 'Mode: WRITE' : 'Mode: dry run (nothing will be written)');
+
+  // The words retired in the admin (the word_decisions table) count exactly as
+  // the built-in list does: none becomes a question, and none goes into a pool.
+  // Their questions are switched off in the bank, so they are not among "the
+  // words the bank has now", and a rebuild does not report them as lost.
+  await retirementsUpToDate({ now: true });
+  const decisionsInForce = retirementStamp() ? retirementStamp().split(',').length : 0;
+  console.log(`Retired words: the built-in list, and ${decisionsInForce.toLocaleString()} decision(s) made in the admin`);
 
   let started = Date.now();
   console.log('\nLoading the dictionary...');

@@ -23,6 +23,7 @@ import { DISTRACTORS_PER_QUESTION } from '../questionBank/draw';
 import { posName, displayWord } from '../utils/words';
 import { isOffensiveDefinition } from '../questionBank/curation';
 import { isRetired } from '../questionBank/retiredWords';
+import { retirementsUpToDate } from './retirementService';
 
 /**
  * Can this word, in this meaning, be shown at all: as the word asked, or as
@@ -100,6 +101,9 @@ async function pickRandomSense(whereClause: object) {
  */
 export async function buildLiveQuestion(selection: ResolvedWordSelection): Promise<GameWord> {
   const { difficultyBand, wordLengthFilter, allowObscureWords, categoryDomainIds } = selection;
+
+  // isFitToShow asks whether a word is retired: make sure it knows of the words retired in the admin
+  await retirementsUpToDate();
 
   const whereClause: Record<string, unknown> = {};
 

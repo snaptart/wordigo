@@ -106,3 +106,71 @@ export function getFeatures(): Features {
     rewardedStrike: env('REWARDED_STRIKE').toLowerCase() === 'on' && getSponsor() !== undefined,
   };
 }
+
+/** One variable a feature reads, and whether it is set. The value is never part of this. */
+export interface VariableStatus {
+  name: string;
+  set: boolean;
+  /** The feature works without it */
+  optional?: boolean;
+}
+
+/** A switch, as the admin's overview shows it. */
+export interface SwitchStatus {
+  key: string;
+  label: string;
+  on: boolean;
+  variables: VariableStatus[];
+  note?: string;
+}
+
+const variable = (name: string, optional?: boolean): VariableStatus => ({ name, set: env(name) !== '', ...(optional ? { optional } : {}) });
+
+/**
+ * Every switch in this deployment and the variables behind it: whether each
+ * is set, never what it is set to. For the admin's overview.
+ */
+export function describeSwitches(): SwitchStatus[] {
+  const features = getFeatures();
+
+  return [
+    {
+      key: 'passwordReset', label: 'Password reset by email', on: features.passwordReset,
+      variables: [variable('RESEND_API_KEY'), variable('EMAIL_FROM'), variable('APP_URL', true)],
+    },
+    {
+      key: 'googleSignIn', label: 'Sign in with Google', on: features.googleSignIn,
+      variables: [variable('GOOGLE_CLIENT_ID')],
+    },
+    {
+      key: 'dailyReminder', label: 'Daily reminder', on: features.dailyReminder,
+      variables: [variable('VAPID_PUBLIC_KEY'), variable('VAPID_PRIVATE_KEY'), variable('CRON_SECRET', true)],
+    },
+    {
+      key: 'payments', label: 'Payments', on: features.payments,
+      variables: [variable('STRIPE_SECRET_KEY'), variable('STRIPE_WEBHOOK_SECRET'), variable('STRIPE_PRICE_SUBSCRIPTION', true), variable('STRIPE_PRICE_HINTS', true)],
+      note: 'needs at least one of the two prices',
+    },
+    {
+      key: 'sponsorLine', label: 'Sponsor line', on: features.sponsorLine,
+      variables: [variable('SPONSOR_LINE'), variable('SPONSOR_URL', true)],
+      // The line is shown to every player, so there is nothing to hide
+      note: getSponsor() ? `"${getSponsor()!.text}"` : undefined,
+    },
+    {
+      key: 'rewardedStrike', label: 'Spare strike beside the sponsor line', on: features.rewardedStrike,
+      variables: [variable('REWARDED_STRIKE'), variable('SPONSOR_LINE')],
+      note: 'REWARDED_STRIKE must be "on"',
+    },
+    {
+      key: 'planGate', label: 'Plan gate (the subscription\'s features need a subscription)', on: env('PLAN_GATE').toLowerCase() === 'on',
+      variables: [variable('PLAN_GATE', true)],
+      note: 'a decision, not a feature: while it is off everything is free',
+    },
+    {
+      key: 'questionBank', label: 'Question bank', on: env('QUESTION_BANK').toLowerCase() !== 'off',
+      variables: [variable('QUESTION_BANK', true)],
+      note: 'on unless QUESTION_BANK is "off"; when off, questions are built live',
+    },
+  ];
+}

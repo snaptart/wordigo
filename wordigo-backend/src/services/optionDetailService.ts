@@ -16,6 +16,7 @@ import { getBankOptionDetails } from './questionBankService';
 import { fetchPronunciationData, getSimpleCategoryDisplayName } from './wordService';
 import { posName, displayWordOfSense } from '../utils/words';
 import { retiredWordIn } from '../questionBank/retiredWords';
+import { retirementsUpToDate } from './retirementService';
 
 export interface OptionDetail {
   word: string;
@@ -53,6 +54,9 @@ export async function loadOptionDetails(
   question: { questionType?: string; subjectSenseId?: number } = {}
 ): Promise<OptionDetail[]> {
   const details = new Map<number, OptionDetail>();
+
+  // The synonyms leave out retired words: make sure the ones retired in the admin are known
+  await retirementsUpToDate();
 
   // Questions from the bank: everything is already stored with the options
   const [banked, extras] = await Promise.all([

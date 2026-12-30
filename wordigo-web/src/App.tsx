@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import './App.css';
 import type { CompleteGameResponse } from './types/index';
 import { useAuth } from './hooks/useAuth';
+import { useAdminLevel } from './hooks/useAdminLevel';
 import { GAME_MODES, type GameMode } from './hooks/useGame';
 import { hasSeenLanding, markLandingSeen } from './services/firstUse';
 import { prepareGame, type GameOptions } from './services/gameStart';
@@ -36,6 +37,9 @@ import Login from './components/Login';
 import SignUp from './components/SignUp';
 import ForgotPassword from './components/ForgotPassword';
 import ResetPassword from './components/ResetPassword';
+
+// The admin section is a download of its own, fetched only when an admin opens it
+const AdminApp = lazy(() => import('./admin/AdminApp'));
 
 /**
  * The start screen. A device's first visit sees the landing page instead,
@@ -176,6 +180,24 @@ function AccountOnly({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/**
+ * /admin and everything under it. Anyone who is not an admin is sent to the
+ * start screen, as an unknown address is. The server checks again on every
+ * request the admin pages make.
+ */
+function AdminOnly() {
+  const { level, checked } = useAdminLevel();
+
+  if (!checked) return null;
+  if (!level) return <Navigate to="/" replace />;
+
+  return (
+    <Suspense fallback={null}>
+      <AdminApp />
+    </Suspense>
+  );
+}
+
 /** Counts a visit: once per time the app is opened, as a guest or with an account. Nothing else is noted. */
 function VisitCounter() {
   const { isGuest } = useAuth();
@@ -224,6 +246,8 @@ function App() {
           <Route path="signup" element={<SignUp />} />
           <Route path="forgot-password" element={<ForgotPassword />} />
           <Route path="reset-password" element={<ResetPassword />} />
+
+          <Route path="admin/*" element={<AdminOnly />} />
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

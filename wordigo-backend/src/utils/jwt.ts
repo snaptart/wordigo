@@ -30,9 +30,10 @@ const ACCESS_TOKEN_EXPIRY: string = process.env.JWT_ACCESS_EXPIRY || '15m';
 const REFRESH_TOKEN_EXPIRY: string = process.env.JWT_REFRESH_EXPIRY || '30d';
 
 /**
- * Generate access token (short-lived)
+ * Generate access token (short-lived). The lifetime can be given, which the
+ * rule checks use to make a token that has already run out.
  */
-export function generateAccessToken(userId: number, email: string, username: string): string {
+export function generateAccessToken(userId: number, email: string, username: string, expiresIn: string = ACCESS_TOKEN_EXPIRY): string {
   const payload: JWTPayload = {
     userId,
     email,
@@ -41,7 +42,7 @@ export function generateAccessToken(userId: number, email: string, username: str
   };
 
   return jwt.sign(payload, getJwtSecret(), {
-    expiresIn: ACCESS_TOKEN_EXPIRY as string,
+    expiresIn: expiresIn,
     issuer: 'wordigo-api',
     audience: 'wordigo-app'
   } as SignOptions);
@@ -84,6 +85,30 @@ export function verifyAccessToken(token: string): JWTPayload {
     return decoded;
   } catch (error) {
     throw new Error('Invalid or expired access token');
+  }
+}
+
+/**
+ * An access token that was properly signed but has since run out: who it was
+ * for. Null for anything else (a forgery, a refresh token, one still valid).
+ *
+ * It proves nothing about who is asking now, so it must never be used to let
+ * a request through. The admin gate uses it only to decide whether to say
+ * "your token has expired" or to say nothing at all.
+ */
+export function readExpiredAccessToken(token: string): JWTPayload | null {
+  try {
+    const decoded = jwt.verify(token, getJwtSecret(), {
+      issuer: 'wordigo-api',
+      audience: 'wordigo-app',
+      ignoreExpiration: true
+    }) as JWTPayload & { exp?: number };
+
+    if (decoded.type !== 'access') return null;
+    if (!decoded.exp || decoded.exp * 1000 > Date.now()) return null;
+    return decoded;
+  } catch {
+    return null;
   }
 }
 
