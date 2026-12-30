@@ -297,7 +297,13 @@ function GameScreen({ mode, options, onFinished, onLeave }: GameScreenProps) {
       <div className="error-container" role="alert">
         <p className="error-text">{error ?? "Couldn't start a game. Check your connection and try again."}</p>
         <button className="text-button is-primary" onClick={onLeave}>
-          {isDaily ? 'to the daily challenge' : mode === 'review' ? 'back to your lexicon' : 'back to the start'}
+          {isDaily
+            ? 'to the daily challenge'
+            : mode === 'review'
+              ? 'back to your lexicon'
+              : mode === 'pack'
+                ? 'back to the themed runs'
+                : 'back to the start'}
         </button>
       </div>
     );

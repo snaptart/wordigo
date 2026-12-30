@@ -9,7 +9,7 @@ import { track } from '../services/analytics';
 import { localDeadline } from '../services/gameStart';
 import { loadSettings, rememberedSettings, DEFAULT_SETTINGS, DIFFICULTY_LABELS, type Difficulty } from '../services/settings';
 import { loadSprintChoice } from '../services/sprintChoice';
-import { deviceKnownCount } from '../services/lexicon';
+import { isComplete } from '../services/themes';
 import {
   recallStart,
   rememberDaily,
@@ -21,18 +21,6 @@ import {
 } from '../services/startMemory';
 import type { PackSummary } from '../types/index';
 import './StartScreen.css';
-
-/**
- * How far through a themed run the player is: how many of its words they
- * know, which is to say the words whose last answer was right in their
- * lexicon. An account's count comes from the server; a guest's lexicon is on
- * this device, so it is counted here against the theme's words. Null when
- * neither is to hand yet (the card then gives the plain word count).
- */
-function knownIn(pack: PackSummary, isGuest: boolean): number | null {
-  if (!isGuest) return typeof pack.known === 'number' ? pack.known : null;
-  return pack.senseIds ? deviceKnownCount(pack.senseIds) : null;
-}
 
 /** A difficulty as the bracket under a mode names it: "Hardest", "Less easy". Not known yet: an ellipsis. */
 function difficultyName(difficulty: Difficulty | null): string {
@@ -55,7 +43,8 @@ const StartScreen: React.FC = () => {
   // Where the player stands with today's challenge, and whether a sprint is running
   const [daily, setDaily] = useState<DailyNote | null>(remembered.daily);
   const [sprintRunning, setSprintRunning] = useState(remembered.sprintRunning);
-  // Themed runs: games with a word list of their own
+  // Themed runs: games with a word list of their own. They have a page to themselves (/themes);
+  // the start screen says how many there are and how many the player has completed.
   const [packs, setPacks] = useState<PackSummary[]>(remembered.packs);
   // The player's difficulty setting. Null only for an account whose settings this device has never loaded.
   const [usualDifficulty, setUsualDifficulty] = useState<Difficulty | null>(
@@ -140,6 +129,9 @@ const StartScreen: React.FC = () => {
     if (placementNeeded === false) prepareGame('endless', userId);
   };
 
+  // Themes whose every word the player knows (from their lexicon: see services/themes.ts)
+  const completeThemes = packs.filter(pack => isComplete(pack, !userId)).length;
+
   return (
     <div className="start-screen">
       <header className="start-screen-header">
@@ -203,46 +195,23 @@ const StartScreen: React.FC = () => {
               {sprintRunning && <span className="mode-resume">a sprint is running. Carry on →</span>}
             </div>
           </button>
+
+          {/* The themed runs have a page of their own. The card is always here: it is the way to that page,
+              which says so itself if there is nothing to play. */}
+          <button className="game-mode-card" onClick={() => navigate('/themes')}>
+            <div className="mode-content dictionary-style">
+              <span className="mode-word">themed runs</span>
+              <span className="mode-pronunciation">/ ˈθiːmd ˈrʌnz /</span>
+              <span className="mode-pos">plural noun</span>
+              <span className="mode-metadata">
+                [MODE - Leisurely; THEMES - {packs.length > 0 ? packs.length : '…'}
+                {completeThemes > 0 ? `; COMPLETE - ${completeThemes}` : ''}]
+              </span>
+              <span className="mode-definition">: runs of up to twenty words on one theme, as the dictionary groups them; three strikes and you're out</span>
+            </div>
+          </button>
         </div>
 
-        {packs.length > 0 && (
-          <section className="themed-runs" aria-labelledby="themed-runs-title">
-            <h2 className="themed-runs-title" id="themed-runs-title">themed runs</h2>
-            <p className="themed-runs-note">
-              Up to twenty words on one theme, as the dictionary groups them, easiest first: the ones you have not
-              met before the ones you have. Three strikes, as ever. A theme is complete when you know every word in it.
-            </p>
-            {packs.map(pack => {
-              const known = knownIn(pack, !userId);
-              const complete = known !== null && pack.words > 0 && known >= pack.words;
-              return (
-                <button
-                  key={pack.key}
-                  className={`themed-run ${complete ? 'is-complete' : ''}`}
-                  // A pack that needs a subscription leads to the plan page instead. (None does while the plan gate is off.)
-                  onClick={() => (pack.locked ? navigate('/plan') : navigate('/play/pack', { state: { options: { packKey: pack.key } } }))}
-                >
-                  <span className="mode-word themed-run-word">{pack.headword}</span>
-                  <span className="mode-pos">{pack.pos}</span>
-                  <span className="mode-metadata">
-                    [{known === null
-                      ? `${pack.words} WORDS`
-                      : complete
-                        ? `COMPLETE - ALL ${pack.words} KNOWN`
-                        : `${known} OF ${pack.words} KNOWN`}
-                    {pack.locked ? '; WITH A SUBSCRIPTION' : ''}]
-                  </span>
-                  <span className="mode-definition">: {pack.definition}</span>
-                  {complete && (
-                    <span className="mode-resume">
-                      <span className="themed-run-mark" aria-hidden="true">✓</span> complete. Play it again as a refresher →
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </section>
-        )}
       </main>
     </div>
   );

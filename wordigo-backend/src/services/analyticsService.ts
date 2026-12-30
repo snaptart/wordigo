@@ -36,7 +36,7 @@ export const EVENTS: Record<string, string[] | null> = {
   install: ['offered', 'accepted'],
   reminder: ['on', 'off'],
   // Pages worth knowing the use of
-  page: ['lexicon', 'progress', 'leaderboards', 'daily', 'sprint', 'help', 'about', 'settings', 'lookup', 'history', 'profile'],
+  page: ['lexicon', 'progress', 'leaderboards', 'daily', 'sprint', 'themes', 'help', 'about', 'settings', 'lookup', 'history', 'profile'],
 };
 
 /** An event as it will be stored, or null if it is not one that is counted. */

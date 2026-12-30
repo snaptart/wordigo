@@ -2,8 +2,8 @@ import { Children, type ButtonHTMLAttributes, type CSSProperties, type ReactNode
 import './ThumbTab.css';
 
 interface ThumbTabProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'aria-label'> {
-  /** The lettering, one short word or two to a line: ['next', 'word'] */
-  lines: [string, string];
+  /** The lettering, a short word to a line: ['next', 'word'], ['back', 'to', 'start'] */
+  lines: string[];
   /** What a screen reader says in place of the stacked lettering: the whole phrase, "next word" */
   label: string;
 }
@@ -12,7 +12,7 @@ interface ThumbTabProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'c
  * A button drawn as a dictionary's thumb-index tab: the black half-round cut
  * into the fore-edge of the page, lettered in gold. The landing page's "EF"
  * tab is a picture of one; this is the same shape in CSS, so it can carry any
- * two short lines.
+ * two or three short lines.
  *
  * A tab is always inside a <ThumbTabs> rail, which is what puts it where a
  * thumb can reach it.
