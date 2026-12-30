@@ -91,3 +91,6 @@ export function when(iso: string): string {
   const time = date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
   return `${day}, ${time}`;
 }
+
+/** A size in megabytes, as "396 MB". */
+export const megabytes = (bytes: number): string => `${Math.round(bytes / (1024 * 1024)).toLocaleString('en-US')} MB`;

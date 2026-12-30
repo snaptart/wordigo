@@ -43,3 +43,47 @@ export interface RecordedChange {
 
 export const getChanges = (limit: number = 20) =>
   adminGet<{ changes: RecordedChange[] }>('/changes', { limit }).then(data => data.changes);
+
+// ---------------------------------------------------------------- the overview
+
+export interface BankCount {
+  total: number;
+  active: number;
+}
+
+export interface Overview {
+  database: {
+    bytes: number;
+    limitBytes: number;
+    stopBytes: number;
+    tables: Array<{ name: string; bytes: number }>;
+  } | null;
+  bank: (BankCount & {
+    byType: Array<BankCount & { type: string }>;
+    byBand: Array<BankCount & { band: number }>;
+    rulesVersion: number | null;
+    codeRulesVersion: number;
+    builtAt: string | null;
+  }) | null;
+  migrations: Array<{ file: string; applied: boolean; adds: Array<{ what: string; present: boolean }> }> | null;
+  switches: Array<{
+    key: string;
+    label: string;
+    on: boolean;
+    variables: Array<{ name: string; set: boolean; optional?: boolean }>;
+    note?: string;
+  }>;
+  totals: {
+    accounts: number;
+    games: number;
+    gamesLast7Days: number;
+    guestGames: number;
+    accountGames: number;
+    unfinishedGames: number;
+    abandonedGames: number;
+    answers: number;
+  } | null;
+  at: string;
+}
+
+export const getOverview = () => adminGet<Overview>('/overview');
