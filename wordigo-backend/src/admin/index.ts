@@ -8,5 +8,6 @@
 import './endpoints/session';
 import './endpoints/overview';
 import './endpoints/usage';
+import './endpoints/words';
 
 export { adminRouter, adminEndpoints, adminRoutesInExpress } from './router';

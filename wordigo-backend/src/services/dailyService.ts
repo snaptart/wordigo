@@ -12,7 +12,9 @@
  */
 
 import prisma from '../utils/prisma';
-import { drawFromPool, DISTRACTORS_PER_QUESTION } from '../questionBank/draw';
+import { drawFromPool, poolInPlay, mostDrawable, DISTRACTORS_PER_QUESTION } from '../questionBank/draw';
+import { isRetiredSense } from '../questionBank/retiredWords';
+import { retirementsUpToDate } from './retirementService';
 import { createRng } from '../questionBank/distractors';
 import {
   DAILY_BAND_PLAN,
@@ -68,6 +70,9 @@ interface QuestionRow {
   distractor_strategies: string[];
 }
 
+/** How many more questions than needed are read for each band, in case some cannot be used */
+const SPARE_QUESTIONS = 6;
+
 /**
  * Choose a day's questions from the bank. The same date and secret pick the
  * same questions from the same bank, and nothing about the choice can be
@@ -76,6 +81,15 @@ interface QuestionRow {
 async function chooseQuestions(dateKey: string): Promise<DailyQuestion[]> {
   const seed = dailySeed(dateKey, dailySecret());
   const rng = createRng(seedNumber(seed));
+
+  // A word retired in the admin is not asked (its questions are switched off)
+  // and must not be one of the day's wrong answers either
+  await retirementsUpToDate();
+  const inPlay = (row: QuestionRow) => poolInPlay(
+    row.distractor_sense_ids.map((senseId, i) => ({ senseId, strategy: row.distractor_strategies[i] })),
+    entry => entry.senseId,
+    isRetiredSense
+  );
 
   // Words used recently are left out, so the same word does not come round again soon
   const since = new Date(dateFromKey(dateKey).getTime() - DAILY_NO_REPEAT_DAYS * 24 * 60 * 60 * 1000);
@@ -100,22 +114,23 @@ async function chooseQuestions(dateKey: string): Promise<DailyQuestion[]> {
           AND senseid <> ALL($2::int[])
         ORDER BY md5(senseid::text || $3)
         LIMIT $4`,
-      band, used, seed, needed
+      band, used, seed, needed + SPARE_QUESTIONS
     );
 
-    if (rows.length < needed) {
+    // A question whose pool has been left short by a retirement is passed
+    // over for the next in the day's order. With no retirements none is, and
+    // the day's questions are the ones they always were.
+    const usable = rows.filter(row => mostDrawable(inPlay(row).map(entry => entry.strategy)) >= DISTRACTORS_PER_QUESTION);
+
+    if (usable.length < needed) {
       throw new DailyError(503, "Today's challenge is not available right now.");
     }
-    byBand.set(band, rows);
+    byBand.set(band, usable);
   }
 
   return DAILY_BAND_PLAN.map(band => {
     const row = byBand.get(band)!.shift()!;
-    const wrong = drawFromPool(
-      row.distractor_sense_ids.map((senseId, i) => ({ senseId, strategy: row.distractor_strategies[i] })),
-      entry => entry.strategy,
-      rng
-    );
+    const wrong = drawFromPool(inPlay(row), entry => entry.strategy, rng);
 
     if (wrong.length < DISTRACTORS_PER_QUESTION) {
       throw new DailyError(503, "Today's challenge is not available right now.");

@@ -16,6 +16,7 @@ import { DATABASE_LIMIT_BYTES, DATABASE_STOP_BYTES } from '../config/limits';
 import { MIGRATION_LIST, Migration, additionName } from '../config/migrations';
 import { describeSwitches, SwitchStatus } from '../config/features';
 import { CURATION_RULES_VERSION } from '../questionBank/curation';
+import { reviewCounts } from './wordReviewService';
 
 async function part<T>(work: () => Promise<T>): Promise<T | null> {
   try {
@@ -209,17 +210,20 @@ export interface Overview {
   migrations: MigrationStatus[] | null;
   switches: SwitchStatus[];
   totals: Totals | null;
+  /** The word review: how many words are waiting on a decision, and what has been decided */
+  review: { waiting: number; total: number; retired: number; kept: number } | null;
   /** When this was worked out */
   at: string;
 }
 
 export async function getOverview(): Promise<Overview> {
-  const [database, bank, migrations, counted] = await Promise.all([
+  const [database, bank, migrations, counted, review] = await Promise.all([
     part(databaseSize),
     part(bankSummary),
     part(schemaStatus),
     part(totals),
+    part(reviewCounts),
   ]);
 
-  return { database, bank, migrations, switches: describeSwitches(), totals: counted, at: new Date().toISOString() };
+  return { database, bank, migrations, switches: describeSwitches(), totals: counted, review, at: new Date().toISOString() };
 }

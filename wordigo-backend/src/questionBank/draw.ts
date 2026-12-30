@@ -94,6 +94,35 @@ export function drawFromPool<T>(
   return drawn;
 }
 
+/**
+ * A stored pool as it can be drawn from now: without the entries retired
+ * since it was stored. The order, which is the tiers' order, is kept.
+ *
+ * A pool is stored when the bank is built. A word retired afterwards (in the
+ * admin) is still in it until the next rebuild, so it is taken out here, each
+ * time a question is drawn.
+ */
+export function poolInPlay<T>(pool: T[], senseIdOf: (entry: T) => number, isRetired: (senseId: number) => boolean): T[] {
+  return pool.filter(entry => !isRetired(senseIdOf(entry)));
+}
+
+/**
+ * How many wrong answers a pool can supply to one question, given what each
+ * tier may contribute. A question needs DISTRACTORS_PER_QUESTION; one whose
+ * pool can no longer supply that many is skipped when it comes up.
+ */
+export function mostDrawable(strategies: string[], count: number = DISTRACTORS_PER_QUESTION): number {
+  const sizes = new Map<string, number>();
+  for (const strategy of strategies) sizes.set(strategy, (sizes.get(strategy) ?? 0) + 1);
+
+  let drawn = 0;
+  for (const [strategy, size] of sizes) {
+    drawn += Math.min(drawCap(strategy), count - drawn, size);
+    if (drawn >= count) break;
+  }
+  return drawn;
+}
+
 /** How many different sets of three a pool can produce (for reporting). */
 export function countPossibleDraws(strategies: string[]): number {
   const sizes = new Map<string, number>();

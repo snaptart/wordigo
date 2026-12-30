@@ -83,6 +83,8 @@ export interface Overview {
     abandonedGames: number;
     answers: number;
   } | null;
+  /** The word review: how many words are waiting on a decision, and what has been decided */
+  review: { waiting: number; total: number; retired: number; kept: number } | null;
   at: string;
 }
 
@@ -118,3 +120,107 @@ export interface Usage {
 }
 
 export const getUsage = (days: number) => adminGet<Usage>('/usage', { days });
+
+// ---------------------------------------------------------------- the word review
+
+/** What can be decided about a word in one meaning. Null is not decided. */
+export type Decision = 'keep' | 'retire_meaning' | 'retire_word';
+
+/** What retires a word, when it is not the row's own decision. */
+export interface RetiredBy {
+  source: 'built in' | 'decision';
+  kind: 'word' | 'meaning';
+  group: string;
+  /** For a decision: the word whose row it is */
+  through?: string;
+  /** In the inspector: the decision is this word's own row */
+  own?: boolean;
+}
+
+export interface ReviewRow {
+  id: number;
+  senseId: number;
+  word: string;
+  pos: string;
+  posName: string;
+  definition: string;
+  group: string;
+  why: string;
+  source: string;
+  inBank: string;
+  decision: Decision | null;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  retired: boolean;
+  retiredBy: RetiredBy | null;
+  questions: number;
+  questionsOn: number;
+}
+
+export interface Review {
+  rows: ReviewRow[];
+  groups: string[];
+  takesEffectWithin: number;
+  mostAtOnce: number;
+}
+
+export interface Decided {
+  row: ReviewRow;
+  changed: boolean;
+  questionsOff: number;
+  questionsOn: number;
+  sensesCovered: number;
+}
+
+export const getReview = () => adminGet<Review>('/words/review');
+
+export const decideRow = (id: number, decision: Decision | null) =>
+  adminSend<Decided>('post', `/words/decisions/${id}`, { decision });
+
+export const decideRows = (ids: number[], decision: Decision | null) =>
+  adminSend<{ decided: Decided[]; changed: number }>('post', '/words/decisions', { ids, decision });
+
+// ---------------------------------------------------------------- the word inspector
+
+export interface PoolEntry {
+  senseId: number;
+  word: string;
+  definition: string;
+  rule: string;
+  retired: boolean;
+}
+
+export interface InspectedQuestion {
+  id: number;
+  type: string;
+  band: number;
+  on: boolean;
+  pool: PoolEntry[];
+  answers: PoolEntry[];
+  canDraw: number;
+  needs: number;
+}
+
+export interface InspectedSense {
+  senseId: number;
+  word: string;
+  pos: string;
+  posName: string;
+  definition: string;
+  retired: RetiredBy | null;
+  review: { id: number; decision: Decision | null; group: string; why: string } | null;
+  questions: InspectedQuestion[];
+  wrongAnswerIn: number;
+  themes: string[];
+}
+
+export interface Inspection {
+  word: string;
+  senses: InspectedSense[];
+  groups: string[];
+}
+
+export const inspectWord = (word: string) => adminGet<Inspection>('/words/lookup', { word });
+
+export const retireSense = (senseId: number, decision: Decision, group: string, why: string) =>
+  adminSend<Decided>('post', '/words/retire', { senseId, decision, group, why });

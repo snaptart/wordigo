@@ -16,8 +16,9 @@
  *
  * The script and the API must use the same database and the same JWT_SECRET
  * (it makes its own tokens, to test ones that have run out). It changes
- * admin levels and, in the word checks, switches questions off and on, so it
- * refuses to run against a database that is not on this machine.
+ * admin levels and, in the word checks (adminWords.ts), retires words and
+ * brings them back, so it refuses to run against a database that is not on
+ * this machine. The review file must have been loaded (npm run review:import).
  */
 
 import { prisma, section, check, note, run } from './support';
@@ -27,6 +28,7 @@ import { generateAccessToken } from '../../src/utils/jwt';
 import { countChanges } from '../../src/services/adminService';
 import { MIGRATION_LIST } from '../../src/config/migrations';
 import { EVENTS } from '../../src/services/analyticsService';
+import { checkWordReview } from './adminWords';
 import { CURATION_RULES_VERSION } from '../../src/questionBank/curation';
 
 const args = process.argv.slice(2);
@@ -53,8 +55,17 @@ async function call(method: string, path: string, token?: string, body?: unknown
   return { status: response.status, json, text };
 }
 
+/**
+ * Something to ask the endpoints that answer a question, so that asking
+ * nothing is not mistaken for being refused. An endpoint not listed is asked
+ * with no question, and must answer.
+ */
+const SOMETHING_TO_ASK: Record<string, string> = {
+  '/words/lookup': '?word=book',
+};
+
 /** An endpoint's address with something in place of each parameter. */
-const addressOf = (path: string) => `/admin${path.replace(/:[A-Za-z]+/g, '1')}`;
+const addressOf = (path: string) => `/admin${path.replace(/:[A-Za-z]+/g, '1')}${SOMETHING_TO_ASK[path] ?? ''}`;
 
 /** "a viewer", "an editor" */
 const a = (level: string) => `${/^[aeiou]/.test(level) ? 'an' : 'a'} ${level}`;
@@ -307,6 +318,10 @@ run(async () => {
     check('opens is what the usage counts hold for the period', Math.abs(opensSaid - opensCounted) <= 2, { counted: opensCounted, said: opensSaid });
     check('the two rates are given as a part of a whole', usage14?.rates?.length === 2 && usage14.rates.every((r: any) => r.part <= r.whole || r.whole === 0), usage14?.rates);
 
+    // ------------------------------------------------------------ the word review
+
+    await checkWordReview({ base, call, tokens });
+
     // ------------------------------------------------------------ the record of changes
 
     section('The record of changes');
@@ -314,9 +329,7 @@ run(async () => {
     const changes = await call('GET', '/admin/changes', tokens.viewer);
     check('the latest changes can be read', changes.status === 200 && Array.isArray(changes.json.data?.changes), changes.json);
     check('reading is not recorded', (await countChanges()) === changesBefore);
-    if (writes.length === 0) {
-      note('there is no write endpoint yet; each one added is checked against the record where it is exercised');
-    }
+    note(`${writes.length} endpoint(s) change something; each is checked against the record where it is exercised above`);
   } finally {
     for (const [id, level] of original) await setLevel(id, level);
   }
