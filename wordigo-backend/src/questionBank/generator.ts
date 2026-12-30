@@ -16,7 +16,7 @@
  * on all of them; a player's Word Categories decide what appears.
  */
 
-import { Lexicon, LexSense, LexSynset } from './lexicon';
+import { Lexicon, LexSense, LexSynset, namesOf } from './lexicon';
 import {
   headwordRejection,
   Collection,
@@ -215,7 +215,7 @@ export function buildLookalikeFinder(lexicon: Lexicon): LookalikeFinder {
     if (sense.cased || sense.senseNumber !== 1 || !/^[a-z]+$/.test(sense.lemma)) continue;
 
     const synset = lexicon.synsets.get(sense.synsetId)!;
-    if (!isUsableDistractorDefinition(synset.definition)) continue;
+    if (!isUsableDistractorDefinition(synset.definition, namesOf(synset))) continue;
     // A retired word is never offered, so it should not take up one of a word's few look-alike places
     if (!isUsableDistractorSense(sense, synset)) continue;
 
@@ -361,6 +361,7 @@ export function generateQuestionBank(lexicon: Lexicon, options: GenerationOption
         senseNumber: sense.senseNumber,
         band: sense.band,
         definition: synset.definition,
+        names: namesOf(synset),
       });
 
       if (rejection) {

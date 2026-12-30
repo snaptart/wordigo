@@ -16,11 +16,19 @@
  *      never the word or the meaning behind a wrong answer. The "offensive"
  *      check also catches "an offensive and insulting term". Every other
  *      word is asked as before.
+ *   4  the taxonomic rule is narrower (isTaxonomicDefinition). A definition
+ *      that names a genus, family or order is refused only when it says
+ *      nothing else, so described animals and plants (dog, platypus, cactus)
+ *      are asked, and their definitions can be wrong answers. "any plant of
+ *      the genus Silene" is still refused. A definition opening "family
+ *      of", "order of", "class of", "division of" or "tribe of" is refused
+ *      only when the dictionary names the meaning as a family or order, so
+ *      schism, sea, unit and moray are asked. The word list grows.
  */
 
 import { RETIRED_REJECTION, isRetired, retiredMeaning } from './retiredWords';
 
-export const CURATION_RULES_VERSION = 3;
+export const CURATION_RULES_VERSION = 4;
 
 export const MIN_HEADWORD_LENGTH = 3;
 export const MAX_HEADWORD_LENGTH = 15;
@@ -39,6 +47,12 @@ export interface HeadwordCandidate {
   /** Difficulty band 1-5, if the sense has been scored */
   band: number | null;
   definition: string;
+  /**
+   * Every word and phrase the dictionary gives this meaning, the word itself
+   * included. Tells the entry for a family or order from an ordinary
+   * definition that opens the same way (see isTaxonomicDefinition).
+   */
+  names?: readonly string[];
 }
 
 const SINGLE_LOWERCASE_WORD = /^[a-z]+$/;
@@ -125,11 +139,52 @@ export function isOffensiveDefinition(definition: string): boolean {
   return OFFENSIVE_MARKER.test(definition);
 }
 
-// "type genus of the Nyssaceae", "any of various plants of the genus Zinnia"
-const TAXONOMIC_MARKER = new RegExp(
-  '^(?:type genus|(?:(?:a|an|the|any|large|small|one) )?(?:genus|family|order|class|phylum|subfamily|suborder|subclass|division|tribe) of)\\b'
-  + '|\\b(?:genus|genera|family|order|class|phylum|subfamily|suborder) [A-Z][a-z]+',
-);
+// The entry for a genus itself, in words used of nothing else: "type genus of the Nyssaceae",
+// "a genus of enteric bacteria"
+const TAXON_ENTRY = /^(?:type genus|(?:(?:a|an|the|any|large|small|one) )?(?:genus|phylum|subfamily|suborder|subclass) of)\b/;
+
+// The same opening with a rank that is also an everyday word. "small family of ferns" is an
+// entry; "a family of proteins", "the class of peasants", "division of a group into opposing
+// factions" and "a tribe of ancient Athenians" are not
+const OPENS_WITH_EVERYDAY_RANK = /^(?:(?:a|an|the|any|large|small|one) )?(?:family|order|class|division|tribe) of\b/;
+
+// How the dictionary names a family, order or class: "family Bromeliaceae", "class Amphibia",
+// "pineapple family", "plant order". (Names are compared as the dictionary stores them, in lowercase.)
+const RANK_NAME = /^(?:family|order|class|division|tribe) \S+$|^.+ (?:family|genus|order)$/i;
+
+// A stretch of definition that stops at a scientific name: "...of the genus Silene",
+// "...of the genera Carduus and Cirsium"
+const ENDS_AT_TAXON_NAME = /\b(?:genus|genera|family|order|class|phylum|subfamily|suborder) [A-Z][a-z]+(?:(?:,| and| or) [A-Z][a-z]+)*$/;
+
+/**
+ * Is this definition a piece of classification and nothing more?
+ *
+ * Either it is the entry for a genus, family or order, or all it says of the
+ * thing is where it is classified: "any plant of the genus Silene",
+ * "sometimes placed in genus Scilla". Answering those takes the Latin, not
+ * the word.
+ *
+ * A definition that names the genus or family and describes the thing as well
+ * is an ordinary definition: "a member of the genus Canis ... that has been
+ * domesticated by man", "small densely furred aquatic monotreme ...; only
+ * species in the family Ornithorhynchidae". It counts as describing the thing
+ * when any part of it (the parts are divided by semicolons) does not stop at
+ * the scientific name.
+ *
+ * "family of", "order of", "class of", "division of" and "tribe of" open the
+ * entries for families and orders, and plenty of ordinary definitions too
+ * (schism, sea, unit, globulin). The wording cannot tell them apart; the
+ * dictionary's own names for the meaning can, since it names every family and
+ * order as one. Pass them as `names` (every word and phrase that has this
+ * meaning). Without them, a definition opening that way is taken as ordinary.
+ */
+export function isTaxonomicDefinition(definition: string, names: readonly string[] = []): boolean {
+  if (TAXON_ENTRY.test(definition)) return true;
+  if (OPENS_WITH_EVERYDAY_RANK.test(definition) && names.some(name => RANK_NAME.test(name))) return true;
+
+  const parts = definition.split(';').map(part => part.trim()).filter(part => part.length > 0);
+  return parts.length > 0 && parts.every(part => ENDS_AT_TAXON_NAME.test(part));
+}
 
 // "of or relating to arthralgia", "in a blessed manner": the definition is the word again
 const CIRCULAR_MARKER = new RegExp(
@@ -161,7 +216,7 @@ export function headwordRejection(candidate: HeadwordCandidate): string | null {
   // Checked after the rules above, so the count reported for it is of words that would otherwise have been asked
   if (isRetired({ lemma, pos: candidate.pos, definition })) return RETIRED_REJECTION;
   if (isOffensiveDefinition(definition)) return 'offensive or vulgar';
-  if (TAXONOMIC_MARKER.test(definition)) return 'taxonomic entry';
+  if (isTaxonomicDefinition(definition, candidate.names)) return 'taxonomic entry';
   if (ABBREVIATION_MARKER.test(definition)) return 'abbreviation';
   if (CIRCULAR_MARKER.test(definition)) return 'circular definition';
   if (USAGE_NOTE_MARKER.test(definition)) return 'usage note';
@@ -173,16 +228,23 @@ export function headwordRejection(candidate: HeadwordCandidate): string | null {
 /**
  * Can this definition be offered as a wrong answer at all?
  * (Whether it suits a particular question is decided by distractorRejection.)
+ *
+ * `names` is every word and phrase that has the meaning; it is what tells the
+ * entry for a family or order from an ordinary definition (see
+ * isTaxonomicDefinition).
  */
-export function isUsableDistractorDefinition(definition: string): boolean {
+export function isUsableDistractorDefinition(definition: string, names: readonly string[] = []): boolean {
   return definition.length >= MIN_DEFINITION_LENGTH
     && definition.length <= MAX_DEFINITION_LENGTH
     && !isOffensiveDefinition(definition)
     && !USAGE_NOTE_MARKER.test(definition)
     // These announce what they define ("of or relating to econometrics",
-    // "small family of ferns"), so nobody would pick them for another word
+    // "small family of ferns"), so nobody would pick them for another word.
+    // The taxonomic test is the one questions are held to: were a definition
+    // that names its genus allowed as the right answer and never as a wrong
+    // one, a scientific name among the options would mark the right answer.
     && !CIRCULAR_MARKER.test(definition)
-    && !TAXONOMIC_MARKER.test(definition);
+    && !isTaxonomicDefinition(definition, names);
 }
 
 /**
@@ -205,6 +267,8 @@ export interface DistractorCheck {
   targetDefinition: string;
   candidatePos: string;
   candidateDefinition: string;
+  /** Every word and phrase that has the candidate meaning (see isUsableDistractorDefinition) */
+  candidateNames?: readonly string[];
 }
 
 /**
@@ -214,7 +278,7 @@ export interface DistractorCheck {
  */
 export function distractorRejection(check: DistractorCheck): string | null {
   if (normalizePos(check.candidatePos) !== normalizePos(check.targetPos)) return 'different part of speech';
-  if (!isUsableDistractorDefinition(check.candidateDefinition)) return 'definition not usable';
+  if (!isUsableDistractorDefinition(check.candidateDefinition, check.candidateNames)) return 'definition not usable';
   if (retiredMeaning(check.candidatePos, check.candidateDefinition)) return 'retired meaning';
   if (check.candidateDefinition.trim().toLowerCase() === check.targetDefinition.trim().toLowerCase()) return 'same as the right answer';
   if (definitionGivesAwayWord(check.targetLemma, check.candidateDefinition)) return 'mentions the word being asked';
