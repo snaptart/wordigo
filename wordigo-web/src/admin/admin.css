@@ -532,6 +532,12 @@
   color: var(--color-text-black);
 }
 
+/* What the last decision did */
+.admin-review-did {
+  color: var(--color-text-black);
+  margin-bottom: var(--spacing-2);
+}
+
 .admin-keys {
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);

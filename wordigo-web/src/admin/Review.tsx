@@ -1,10 +1,10 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { adminError, decideRow, decideRows, getReview } from './adminApi';
-import type { Decision, ReviewRow } from './adminApi';
+import type { Decided, Decision, ReviewRow } from './adminApi';
 import { number, useAdmin, useAdminData } from './admin';
 import { AdminTable, Load, Section } from './ui';
-import { CHOICES, decisionLabel, inTheGame, retiredByLabel, retires } from './wordLabels';
+import { CHOICES, decisionLabel, inTheGame, retiredByLabel, retires, whatItDid } from './wordLabels';
 
 type StateFilter = 'undecided' | 'kept' | 'retired' | 'all';
 
@@ -51,6 +51,8 @@ export default function Review() {
   const [edits, setEdits] = useState<Map<number, ReviewRow>>(new Map());
   const [sending, setSending] = useState(0);
   const [problem, setProblem] = useState<string | null>(null);
+  // What the last decision did, as the server reported it
+  const [did, setDid] = useState<string | null>(null);
   const [last, setLast] = useState<{ id: number; word: string; before: Decision | null } | null>(null);
   const [confirming, setConfirming] = useState<Decision | null | undefined>(undefined);
   const [progress, setProgress] = useState<{ done: number; of: number } | null>(null);
@@ -126,7 +128,10 @@ export default function Review() {
     if (moveOn && (state === 'all' || stateOf(after) === state)) setCursor(at + 1);
 
     send(() => decideRow(row.id, decision)
-      .then(result => setEdit(row.id, result.row))
+      .then((result: Decided) => {
+        setEdit(row.id, result.row);
+        setDid(whatItDid(result));
+      })
       .catch(error => {
         setEdit(row.id, null);
         setProblem(`"${row.word}" was not changed: ${adminError(error)}`);
@@ -146,6 +151,7 @@ export default function Review() {
     const size = review.data?.mostAtOnce ?? 25;
     setConfirming(undefined);
     setProblem(null);
+    setDid(null);
     if (ids.length === 0) return;
     setProgress({ done: 0, of: ids.length });
 
@@ -277,6 +283,7 @@ export default function Review() {
                   <> · <button type="button" className="admin-link" onClick={undoLast}>undo the last decision ("{last.word}")</button></>
                 )}
               </p>
+              {did && !problem && <p className="admin-review-did" aria-live="polite">{did}</p>}
               {problem && <p className="admin-failed" role="alert">{problem}</p>}
 
               {mayDecide && (

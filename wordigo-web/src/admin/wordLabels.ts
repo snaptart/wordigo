@@ -1,4 +1,4 @@
-import type { Decision, RetiredBy } from './adminApi';
+import type { Decided, Decision, RetiredBy } from './adminApi';
 
 /**
  * How the word review and the word inspector say things: the same words for
@@ -27,6 +27,27 @@ export function retiredByLabel(by: RetiredBy): string {
   const what = by.kind === 'word' ? 'the word is retired' : 'this meaning is retired';
   if (by.source === 'built in') return `${what} in the built-in list (${by.group}); it cannot be changed here`;
   return by.through ? `${what} through the decision on "${by.through}"` : `${what} by another decision`;
+}
+
+const counted = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+
+/**
+ * What a decision did, as the server reported it. Retiring a word also
+ * retires a phrase with the word in it, and retiring a meaning retires it for
+ * every word that carries it, so the count is said: a decision that covers
+ * more than was meant shows at once.
+ */
+export function whatItDid(decided: Decided): string {
+  const { row } = decided;
+  const name = `"${row.word}"`;
+
+  if (retires(row.decision)) {
+    const what = row.decision === 'retire_word' ? 'the word is retired' : 'this meaning is retired';
+    return `${name}: ${what}. It covers ${counted(decided.sensesCovered, 'dictionary entry', 'dictionary entries')}; ${counted(decided.questionsOff, 'question was', 'questions were')} switched off.`;
+  }
+
+  const back = decided.questionsOn > 0 ? ` ${counted(decided.questionsOn, 'question was', 'questions were')} switched back on.` : '';
+  return `${name}: ${row.decision === 'keep' ? 'kept' : 'undecided'}.${back}`;
 }
 
 /** What the game does with a word in one meaning, from how many questions it has and how many are on. */
