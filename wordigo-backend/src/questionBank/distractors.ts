@@ -20,7 +20,7 @@
  * reveal names the word each wrong definition belongs to.
  */
 
-import { Lexicon, LexSense, LexSynset, SemanticLink } from './lexicon';
+import { Lexicon, LexSense, LexSynset, SemanticLink, namesOf } from './lexicon';
 import { distractorRejection, isUsableDistractorSense, normalizePos } from './curation';
 import { DISTRACTORS_PER_QUESTION, drawCap, poolCap } from './draw';
 
@@ -117,6 +117,7 @@ export function pickDistractors(
       targetDefinition: targetSynset.definition,
       candidatePos: synset.pos,
       candidateDefinition: synset.definition,
+      candidateNames: namesOf(synset),
     });
     if (rejected) return false;
 

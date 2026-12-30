@@ -38,7 +38,7 @@ import { isFitToShow } from '../services/liveQuestionService';
 // --- The list ---
 
 test('the rules version says the retired words are in force', () => {
-  assert.equal(CURATION_RULES_VERSION, 3);
+  assert.ok(CURATION_RULES_VERSION >= 3);
 });
 
 test('every retired entry is well formed: lower case, one of the three groups, with a reason, listed once', () => {

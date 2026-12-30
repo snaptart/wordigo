@@ -35,6 +35,11 @@ export interface LexSynset {
   members: LexSense[];
 }
 
+/** Every word and phrase that has this meaning, as the dictionary stores them (lowercase). */
+export function namesOf(synset: LexSynset): string[] {
+  return synset.members.map(member => member.lemma);
+}
+
 export type SemanticLink =
   | 'hypernym' | 'hyponym' | 'similar' | 'also' | 'verb group' | 'entail' | 'cause' | 'attribute'
   | 'part meronym' | 'member meronym' | 'substance meronym'
@@ -131,7 +136,7 @@ export class Lexicon {
     }
 
     for (const synset of this.synsets.values()) {
-      if (synset.members.length === 0 || !isUsableDistractorDefinition(synset.definition)) continue;
+      if (synset.members.length === 0 || !isUsableDistractorDefinition(synset.definition, namesOf(synset))) continue;
 
       const pos = normalizePos(synset.pos);
       push(this.usableByPos, pos, synset);

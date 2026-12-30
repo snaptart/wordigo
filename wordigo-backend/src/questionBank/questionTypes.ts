@@ -34,7 +34,7 @@
  * Pure: works on the in-memory Lexicon.
  */
 
-import { Lexicon, LexSense, LexSynset } from './lexicon';
+import { Lexicon, LexSense, LexSynset, namesOf } from './lexicon';
 import { DistractorPick, LookalikeFinder, Rng, pickDistractors } from './distractors';
 import { isUsableDistractorDefinition, isUsableDistractorSense, normalizePos, definitionGivesAwayWord } from './curation';
 import { DISTRACTORS_PER_QUESTION, POOL_SIZE } from './draw';
@@ -298,7 +298,7 @@ export function buildNotMeaningQuestion(
     if (synsetId === target.synsetId) continue;
     const meaning = lexicon.synsets.get(synsetId);
     const sense = meaning?.members.find(member => member.wordId === target.wordId);
-    if (!meaning || !sense || !isUsableDistractorDefinition(meaning.definition)) continue;
+    if (!meaning || !sense || !isUsableDistractorDefinition(meaning.definition, namesOf(meaning))) continue;
     // One of the word's meanings may be retired while the word is not ("savage")
     if (!isUsableDistractorSense(sense, meaning)) continue;
     // A definition that names the word ("prepare as if a spatchcock") announces itself as a real meaning

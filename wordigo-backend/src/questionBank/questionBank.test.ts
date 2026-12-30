@@ -11,6 +11,7 @@ import {
   headwordRejection,
   distractorRejection,
   isUsableDistractorDefinition,
+  isTaxonomicDefinition,
   HeadwordCandidate,
 } from './curation';
 import { Lexicon, LexSense } from './lexicon';
@@ -78,7 +79,8 @@ test('each curation rule rejects what it is meant to', () => {
     [{ band: null }, 'no difficulty band'],
     [{ definition: 'a horse' }, 'definition too short or too long'],
     [{ definition: '(ethnic slur) offensive term for a person of some descent' }, 'offensive or vulgar'],
-    [{ definition: 'any of various plants of the genus Zinnia cultivated for their flowers' }, 'taxonomic entry'],
+    [{ definition: 'any of various plants of the genus Zinnia' }, 'taxonomic entry'],
+    [{ definition: 'type genus of the Nyssaceae' }, 'taxonomic entry'],
     [{ lemma: 'recco', definition: 'reconnaissance (by shortening)' }, 'abbreviation'],
     [{ lemma: 'arthralgic', definition: 'of or relating to arthralgia' }, 'circular definition'],
     [{ lemma: 'blessedly', definition: 'in a blessed manner' }, 'circular definition'],
@@ -88,6 +90,79 @@ test('each curation rule rejects what it is meant to', () => {
 
   for (const [change, expected] of cases) {
     assert.equal(headwordRejection({ ...goodCandidate, ...change }), expected, JSON.stringify(change));
+  }
+});
+
+test('a definition that only classifies is refused; one that also describes the thing is not', () => {
+  // Nothing but where the thing is classified: answering takes the Latin, not the word
+  const onlyClassified = [
+    'any plant of the genus Silene',
+    'any of various members of the genus Bos',
+    'sometimes placed in genus Scilla',
+    'any of numerous spiny-finned fishes of the order Perciformes',
+    'any plant of the genus Pulsatilla; sometimes included in genus Anemone',
+    'grasses of the genera Alopecurus and Setaria',
+    // The entry for the genus itself
+    'a genus of enteric bacteria',
+    'type genus of the Megapodiidae',
+  ];
+  for (const definition of onlyClassified) {
+    assert.equal(isTaxonomicDefinition(definition), true, definition);
+    assert.equal(headwordRejection({ ...goodCandidate, definition }), 'taxonomic entry', definition);
+    assert.equal(isUsableDistractorDefinition(definition), false, definition);
+  }
+
+  // The scientific name is there, and so is a description of the thing
+  const described: Array<[string, string]> = [
+    ['dog', 'a member of the genus Canis (probably descended from the common wolf) that has been domesticated by man since prehistoric times; occurs in many breeds'],
+    ['platypus', 'small densely furred aquatic monotreme of Australia and Tasmania having a broad bill and tail and webbed feet; only species in the family Ornithorhynchidae'],
+    ['rabbit', 'any of various burrowing animals of the family Leporidae having long ears and short tails; some domesticated and raised for pets or food'],
+    ['jaguar', 'a large spotted feline of tropical America similar to the leopard; in some classifications considered a member of the genus Felis'],
+    ['thistle', 'any of numerous plants of the family Compositae and especially of the genera Carduus and Cirsium and Onopordum having prickly-edged leaves'],
+    // A bare classification, then a description after the semicolon
+    ['conferva', 'any of various algae of the genus Tribonema; algae with branching filaments that form scum in still or stagnant fresh water'],
+  ];
+  for (const [lemma, definition] of described) {
+    assert.equal(isTaxonomicDefinition(definition), false, lemma);
+    assert.equal(headwordRejection({ ...goodCandidate, lemma, definition }), null, lemma);
+    // Fit to be a wrong answer too, so that a scientific name among the options does not mark the right one
+    assert.equal(isUsableDistractorDefinition(definition), true, lemma);
+  }
+});
+
+test('"family of", "class of" and "division of" are refused only where the dictionary names a family or order', () => {
+  // [the names the dictionary gives the meaning, its definition]
+  const entries: Array<[string[], string]> = [
+    [['family schizaeaceae', 'schizaeaceae'], 'small family of usually scandent ferns'],
+    [['bromeliaceae', 'family bromeliaceae', 'pineapple family'], 'a family of tropical American plants of order Xyridales including several (as the pineapple) of economic importance'],
+    [['amphibia', 'class amphibia'], 'the class of vertebrates that live on land but breed in water; frogs; toads; newts; salamanders; caecilians'],
+    [['mantophasmatodea', 'order mantophasmatodea'], 'an order of insect identified in 2002 in a 45 million year old piece of amber'],
+    // Named as a family or order in English only
+    [['mammal family'], 'a family of mammals'],
+    [['plant order'], 'the order of plants'],
+  ];
+  for (const [names, definition] of entries) {
+    assert.equal(isTaxonomicDefinition(definition, names), true, definition);
+    assert.equal(headwordRejection({ ...goodCandidate, lemma: 'amphibia', definition, names }), 'taxonomic entry', definition);
+    assert.equal(isUsableDistractorDefinition(definition, names), false, definition);
+  }
+
+  const ordinary: Array<[string[], string]> = [
+    [['schism', 'split'], 'division of a group into opposing factions'],
+    [['sea'], 'a division of an ocean or a large body of salt water partially enclosed by land'],
+    [['unit', 'unit of measurement'], 'any division of quantity accepted as a standard of measurement or exchange'],
+    [['arm', 'branch', 'subdivision'], 'a division of some larger or more complex organization'],
+    [['globulin'], 'a family of proteins found in blood and milk and muscle and in plant seed'],
+    [['phyle'], 'a tribe of ancient Athenians'],
+    [['atomic number'], "the order of an element in Mendeleyev's table of the elements"],
+    // Animals the dictionary defines as their family or class
+    [['moray', 'moray eel'], 'family of brightly colored voracious eels of warm coastal waters'],
+    [['gastropod', 'univalve'], 'a class of mollusks typically having a one-piece coiled shell and flattened muscular foot with a head bearing stalked eyes'],
+  ];
+  for (const [names, definition] of ordinary) {
+    assert.equal(isTaxonomicDefinition(definition, names), false, definition);
+    assert.equal(headwordRejection({ ...goodCandidate, lemma: names[0].split(' ')[0], definition, names }), null, definition);
+    assert.equal(isUsableDistractorDefinition(definition, names), true, definition);
   }
 });
 
@@ -117,7 +192,8 @@ test('a wrong answer must share the part of speech and not name the word', () =>
 
 test('definitions that announce their own word are not offered as wrong answers', () => {
   assert.equal(isUsableDistractorDefinition('of or relating to econometrics'), false);
-  assert.equal(isUsableDistractorDefinition('small family of usually scandent ferns'), false);
+  assert.equal(isUsableDistractorDefinition('small family of usually scandent ferns', ['family schizaeaceae', 'schizaeaceae']), false);
+  assert.equal(isUsableDistractorDefinition('type genus of the Nyssaceae'), false);
   assert.equal(isUsableDistractorDefinition('marred by discolored spots or blotches'), true);
 });
 
