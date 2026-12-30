@@ -20,6 +20,7 @@ import GameResults from './components/GameResults';
 import SprintSetup from './components/SprintSetup';
 import Daily from './components/Daily';
 import Lexicon from './components/Lexicon';
+import ThemedRuns from './components/ThemedRuns';
 import Placement from './components/Placement';
 import Progress from './components/Progress';
 import Leaderboards from './components/Leaderboards';
@@ -62,6 +63,9 @@ function StartPage() {
     </div>
   );
 }
+
+/** The page a kind of game is started from, where that is not the start screen: its results lead back there. */
+const HOME_OF: Partial<Record<GameMode, string>> = { review: '/lexicon', pack: '/themes' };
 
 /** What the results page is handed when a run ends. Kept in the browser's history entry, so a refresh keeps it. */
 interface ResultsState {
@@ -120,7 +124,7 @@ function PlayPage() {
           markPlaced(userId);
           track('placement', 'skipped');
         }
-        const back: Partial<Record<GameMode, string>> = { daily: '/daily', placement: '/play/endless', review: '/lexicon' };
+        const back: Partial<Record<GameMode, string>> = { daily: '/daily', placement: '/play/endless', review: '/lexicon', pack: HOME_OF.pack };
         navigate(back[gameMode] ?? '/', { replace: true });
       }}
     />
@@ -153,7 +157,8 @@ function ResultsPage() {
         onPlayAgainIntent={() => prepareGame(mode, userId)}
         onContinue={mode === 'placement' ? () => navigate('/play/endless', { replace: true }) : undefined}
         onLeaderboard={mode === 'daily' ? () => navigate('/daily', { replace: true }) : undefined}
-        onDone={() => navigate(mode === 'review' ? '/lexicon' : '/', { replace: true })}
+        // A review belongs to the lexicon and a themed run to the themes page: "back" from their results goes there
+        onDone={() => navigate(HOME_OF[mode] ?? '/', { replace: true })}
       />
     </div>
   );
@@ -200,6 +205,7 @@ function App() {
             <Route path="sprint" element={<SprintSetup />} />
             <Route path="daily" element={<Daily />} />
             <Route path="lexicon" element={<Lexicon />} />
+            <Route path="themes" element={<ThemedRuns />} />
             <Route path="placement" element={<Placement />} />
             <Route path="progress" element={<Progress />} />
             <Route path="leaderboards" element={<Leaderboards />} />

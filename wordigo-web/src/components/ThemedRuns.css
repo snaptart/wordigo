@@ -1,0 +1,59 @@
+/* The themed runs page: a list of themes, each a card that starts a run of
+   it. The typography is the shared dictionary-page look (page.css). */
+
+.themed-run-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* A theme: the whole entry is the button. Pulled out to the left so its text lines up with the page's. */
+.themed-run {
+  display: block;
+  width: calc(100% + 2 * var(--spacing-4));
+  min-height: var(--tap-target);
+  margin: 0 calc(-1 * var(--spacing-4));
+  padding: var(--spacing-3) var(--spacing-4);
+  text-align: left;
+  line-height: 1.6;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  transition: all var(--transition-base);
+}
+
+.themed-run:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+
+.themed-run-word.entry-word-sub {
+  font-size: var(--font-size-xl);
+}
+
+/* "plural noun" stays together when a long name sends it to the next line */
+.themed-run-pos {
+  white-space: nowrap;
+}
+
+/* A theme whose every word is known: said in words, and marked */
+.themed-run.is-complete .themed-run-meta {
+  color: var(--color-right-text);
+}
+
+.themed-run-done {
+  display: block;
+  margin-top: 0.5em;
+  font-family: var(--font-definitions);
+  font-size: var(--font-size-base);
+  font-style: italic;
+  color: var(--color-text-black);
+}
+
+.themed-run-mark {
+  font-family: var(--font-secondary);
+  font-style: normal;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-right-text);
+}
