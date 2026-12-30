@@ -69,6 +69,8 @@ export interface Column<Row> {
   numeric?: boolean;
   /** A cell that may be long takes the room that is left */
   wide?: boolean;
+  /** A short cell that must stay on one line however narrow the screen (a date) */
+  keep?: boolean;
 }
 
 export function AdminTable<Row>({ columns, rows, rowKey, empty = 'nothing to show', caption }: {
@@ -80,7 +82,7 @@ export function AdminTable<Row>({ columns, rows, rowKey, empty = 'nothing to sho
 }) {
   if (rows.length === 0) return <p className="admin-empty">{empty}</p>;
 
-  const classOf = (column: Column<Row>) => (column.numeric ? 'is-numeric' : column.wide ? 'is-wide' : undefined);
+  const classOf = (column: Column<Row>) => (column.numeric ? 'is-numeric' : column.wide ? 'is-wide' : column.keep ? 'is-kept' : undefined);
 
   return (
     <div className="admin-table-wrap">

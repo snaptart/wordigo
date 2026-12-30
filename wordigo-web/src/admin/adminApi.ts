@@ -87,3 +87,34 @@ export interface Overview {
 }
 
 export const getOverview = () => adminGet<Overview>('/overview');
+
+// ---------------------------------------------------------------- usage
+
+/** Counts for a period: a row a day (newest first), a column for each thing counted. */
+export interface DayTable {
+  title: string;
+  columns: string[];
+  rows: Array<{ day: string; counts: number[]; total: number }>;
+  totals: number[];
+  total: number;
+}
+
+export interface Rate {
+  label: string;
+  of: string;
+  did: string;
+  whole: number;
+  part: number;
+}
+
+export interface Usage {
+  days: number;
+  from: string;
+  to: string;
+  periods: number[];
+  events: DayTable[];
+  games: DayTable[];
+  rates: Rate[];
+}
+
+export const getUsage = (days: number) => adminGet<Usage>('/usage', { days });

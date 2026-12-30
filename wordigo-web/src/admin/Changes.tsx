@@ -24,7 +24,7 @@ export default function Changes() {
           rowKey={row => row.id}
           empty="no changes have been made through the admin yet"
           columns={[
-            { label: 'when (UTC)', cell: row => when(row.at) },
+            { label: 'when (UTC)', keep: true, cell: row => when(row.at) },
             { label: 'who', cell: row => row.admin },
             { label: 'what', cell: row => row.action },
             { label: 'to', cell: row => row.target, wide: true },

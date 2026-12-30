@@ -82,3 +82,21 @@ export async function getEventCounts(days: number = 14): Promise<EventCount[]> {
 
   return rows.map(row => ({ day: row.day.toISOString().slice(0, 10), event: row.event, detail: row.detail, count: row.count }));
 }
+
+/**
+ * What each event is called on the admin's usage page, in the order shown.
+ * Every event in EVENTS is here (a unit test says so).
+ */
+export const EVENT_TITLES: Array<{ event: string; title: string }> = [
+  { event: 'app_open', title: 'opens' },
+  { event: 'game_start', title: 'games started, by mode' },
+  { event: 'game_end', title: 'games ended, by mode' },
+  { event: 'game_end_reason', title: 'how games ended' },
+  { event: 'placement', title: 'placement' },
+  { event: 'risk', title: 'risk words' },
+  { event: 'signup_prompt', title: 'the sign-up prompt' },
+  { event: 'share', title: 'shares' },
+  { event: 'install', title: 'installs' },
+  { event: 'reminder', title: 'reminders' },
+  { event: 'page', title: 'pages' },
+];
