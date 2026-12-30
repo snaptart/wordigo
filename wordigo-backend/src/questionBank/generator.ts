@@ -27,7 +27,7 @@ import {
 import { pickDistractors, DistractorPick, LookalikeFinder, Rng, createRng } from './distractors';
 import { BandCalculator } from './rarity';
 import { LookalikeIndex } from './lookalikes';
-import { isUsableDistractorDefinition, normalizePos } from './curation';
+import { isUsableDistractorDefinition, isUsableDistractorSense, normalizePos } from './curation';
 import { buildProperIndex, pickProperDistractors, ProperIndex } from './properNouns';
 import { DISTRACTORS_PER_QUESTION, POOL_SIZE, countPossibleDraws } from './draw';
 import { buildPronunciationData, PronunciationData } from '../utils/pronunciationBuilder';
@@ -216,6 +216,8 @@ export function buildLookalikeFinder(lexicon: Lexicon): LookalikeFinder {
 
     const synset = lexicon.synsets.get(sense.synsetId)!;
     if (!isUsableDistractorDefinition(synset.definition)) continue;
+    // A retired word is never offered, so it should not take up one of a word's few look-alike places
+    if (!isUsableDistractorSense(sense, synset)) continue;
 
     entries.push({ word: sense.lemma, pos: normalizePos(synset.pos), value: sense });
   }
@@ -354,6 +356,7 @@ export function generateQuestionBank(lexicon: Lexicon, options: GenerationOption
       const synset = lexicon.synsets.get(sense.synsetId)!;
       const rejection = headwordRejection({
         lemma: sense.lemma,
+        pos: synset.pos,
         isCased: !!sense.cased,
         senseNumber: sense.senseNumber,
         band: sense.band,

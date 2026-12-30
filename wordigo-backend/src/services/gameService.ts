@@ -46,8 +46,9 @@ import { planQuestionMix, interleave } from '../game/mix';
 import { PLACEMENT_BANDS, placementBand } from '../game/placement';
 import { answerSequence } from './dailyService';
 import { findPack, MIN_PACK_WORDS, PACK_RUN_LENGTH } from '../packs';
-import { getPackSenseIds } from './packService';
-import { getLexicon } from './lexiconService';
+import { getPackWords, packResult, PackResult } from './packService';
+import { getLexicon, getWordStatuses } from './lexiconService';
+import { choosePackRun, statusesFromDevice } from '../game/packRun';
 import { requireAccess, spendHintCredit, refundHintCredit } from './planService';
 import { getFeatures } from '../config/features';
 import {
@@ -746,6 +747,13 @@ interface StartGameParams {
   packKey?: unknown;
   /** Review only, for a guest: the senses of the words their device has down as missed */
   reviewSenseIds?: unknown;
+  /**
+   * Pack only, for a guest: the pack's words their device's lexicon has down
+   * as known (last answer right) and as missed (last answer wrong). An
+   * account's lexicon is read on the server instead.
+   */
+  packKnownSenseIds?: unknown;
+  packMissedSenseIds?: unknown;
 }
 
 interface StartGameResult {
@@ -1101,6 +1109,12 @@ async function startPlacementGame(params: StartGameParams): Promise<StartGameRes
  * Start a run through a pack: up to PACK_RUN_LENGTH of its words, easiest
  * first, as classic questions. Three strikes end it, as in an endless run;
  * so does answering its last word.
+ *
+ * A run moves the player through the pack: the words they have not met come
+ * first, then the ones they last got wrong, then the ones they know, and no
+ * two words of a run share a meaning (game/packRun.ts). What they have met
+ * is read from their lexicon: an account's on the server, a guest's as their
+ * device sends it.
  */
 async function startPackGame(params: StartGameParams): Promise<StartGameResult> {
   const pack = findPack(params.packKey);
@@ -1108,17 +1122,26 @@ async function startPackGame(params: StartGameParams): Promise<StartGameResult> 
     throw new GameError(400, 'There is no such pack');
   }
 
+  const userId = await existingAccountId(params.userId);
+
   if (pack.premium) {
     // Themed lists are one of the subscription's features, if the plan gate is ever switched on
-    await requireAccess('themed_lists', (await existingAccountId(params.userId)) ?? undefined);
+    await requireAccess('themed_lists', userId ?? undefined);
   }
 
-  const senseIds = await getPackSenseIds(pack.key);
-  if (senseIds.length < MIN_PACK_WORDS) {
+  const words = await getPackWords(pack.key);
+  if (words.length < MIN_PACK_WORDS) {
     throw new GameError(503, 'That pack is not available right now.');
   }
 
-  const questions = await getBankQuestions({ count: Math.min(PACK_RUN_LENGTH, senseIds.length), onlySenseIds: senseIds });
+  const senseIds = words.map(word => word.senseId);
+  const statuses = userId
+    // A lexicon that cannot be read costs the run its order, not the run
+    ? await getWordStatuses(userId, senseIds).catch(() => new Map<number, 'known' | 'missed'>())
+    : statusesFromDevice(senseIds, params.packKnownSenseIds, params.packMissedSenseIds);
+
+  const chosen = choosePackRun(words, statuses, PACK_RUN_LENGTH);
+  const questions = await getBankQuestions({ count: chosen.length, onlySenseIds: chosen.map(word => word.senseId) });
   if (questions.length === 0) {
     throw new GameError(503, 'That pack is not available right now.');
   }
@@ -2078,6 +2101,8 @@ interface CompleteGameResult {
   placement?: { band: number };
   /** For a pack: which one */
   packKey?: string;
+  /** For a pack: its name and size, and for an account how many of its words they now know */
+  pack?: PackResult;
 }
 
 /** A word the player got wrong, with what it means and what they took it for. */
@@ -2283,6 +2308,8 @@ async function buildGameResults(gameId: number): Promise<CompleteGameResult> {
 
   if (game.pack_key) {
     results.packKey = game.pack_key;
+    // Where the player stands in the pack now that this run is in their lexicon. Best effort: the results matter more.
+    results.pack = (await packResult(game.pack_key, game.userID ?? undefined).catch(() => null)) ?? undefined;
   }
 
   return results;

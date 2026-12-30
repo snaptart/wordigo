@@ -1,0 +1,159 @@
+/* ============================================
+   THE THUMB TAB
+
+   A button drawn as a dictionary's thumb-index tab, after the "EF" tab on the
+   landing page (assets/EF-Tab.png): a black half-round with its flat side to
+   the right, lettered in gold: lower case, set against the flat side.
+
+   The tabs live in a rail that is fixed to the right of the screen at the
+   height a right thumb rests. Two things follow from that, and both are
+   handled here rather than by each screen:
+
+     - On a wide screen the rail sits just to the right of the column of text
+       it belongs to, not at the far edge of the window.
+     - Where there is no room beside the column (a phone), the rail is at the
+       edge of the screen, over the column. The column then keeps its text
+       clear of it with padding that is always there, tab or no tab, so
+       nothing is covered and nothing moves when a tab appears. A screen
+       gets that padding from --thumb-tab-reserve-game / -page below.
+   ============================================ */
+
+:root {
+  /* In rem, so the tab grows with the text it carries */
+  --thumb-tab-width: 3.625rem;   /* 58px */
+  --thumb-tab-height: 8.25rem;   /* 132px */
+  --thumb-tab-stack-gap: 6px;
+
+  /* How far the first tab's foot is from the bottom of the screen. On a phone
+     held in the right hand this puts the tab a little below the middle, where
+     the thumb is; it never comes down as far as the game's footer. */
+  --thumb-tab-bottom: max(96px, 45vh);
+
+  /* Taken from the picture */
+  --thumb-tab-black: #120d0c;
+  --thumb-tab-gold: #c9a86d;
+
+  /* The column widths the tabs sit beside */
+  --thumb-tab-column-game: var(--container-max-width-md);
+  --thumb-tab-column-page: 640px;
+
+  /* Room a column keeps clear on its right for the tab: the tab's width and a
+     little air, less whatever empty margin the screen already has beside the
+     column. On a wide screen this comes out negative and the column's usual
+     padding stands (use it as: padding-right: max(usual, reserve)). */
+  --thumb-tab-reserve-game: calc(
+    var(--thumb-tab-width) + 4px + env(safe-area-inset-right, 0px)
+    - max(0px, (100vw - var(--thumb-tab-column-game)) / 2)
+  );
+  --thumb-tab-reserve-page: calc(
+    var(--thumb-tab-width) + 10px + env(safe-area-inset-right, 0px)
+    - max(0px, (100vw - var(--thumb-tab-column-page)) / 2)
+  );
+}
+
+.thumb-tab-rail {
+  --thumb-tab-column: var(--thumb-tab-column-game);
+  --thumb-tabs: 1;
+
+  position: fixed;
+  /* Beside the column when the window has the room; at the edge when it has not */
+  right: max(0px, calc(50% - var(--thumb-tab-column) / 2 - 10px - var(--thumb-tab-width)));
+  /* The first tab's foot is at --thumb-tab-bottom; any more hang beneath it */
+  bottom: max(
+    calc(8px + env(safe-area-inset-bottom, 0px)),
+    calc(
+      var(--thumb-tab-bottom) + env(safe-area-inset-bottom, 0px)
+      - (var(--thumb-tabs) - 1) * (var(--thumb-tab-height) + var(--thumb-tab-stack-gap))
+    )
+  );
+  /* Over the page and the first-game note; the header and footer are never at this height */
+  z-index: calc(var(--z-index-sticky) + 5);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--thumb-tab-stack-gap);
+  /* The rail is only a place: taps between the tabs go to the page */
+  pointer-events: none;
+}
+
+.thumb-tab-rail.is-page-column {
+  --thumb-tab-column: var(--thumb-tab-column-page);
+}
+
+.thumb-tab {
+  pointer-events: auto;
+  box-sizing: content-box;
+  width: var(--thumb-tab-width);
+  height: var(--thumb-tab-height);
+  /* At a notched edge the black runs out to the glass and the lettering stays clear of the notch */
+  padding: 0 env(safe-area-inset-right, 0px) 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 0.15em;
+  border: none;
+  /* Half-round on the left, flat on the right */
+  border-radius: var(--thumb-tab-width) 0 0 var(--thumb-tab-width) / 50% 0 0 50%;
+  background-color: var(--thumb-tab-black);
+  /* The worn, slightly brown foot of the tab in the picture */
+  background-image: linear-gradient(to bottom, rgba(72, 53, 37, 0) 60%, rgba(72, 53, 37, 0.28) 100%);
+  /* The pale cut edge of the paper round the curve, and the shadow the page beneath throws */
+  box-shadow:
+    -1px 0 0 rgba(255, 255, 255, 0.75),
+    -3px 2px 6px rgba(0, 0, 0, 0.22);
+  color: var(--thumb-tab-gold);
+  -webkit-text-fill-color: var(--thumb-tab-gold);
+  font-family: var(--font-primary);
+  font-size: 0.75rem;
+  font-weight: var(--font-weight-bold);
+  line-height: 1.25;
+  letter-spacing: 0.05em;
+  text-transform: lowercase;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: color var(--transition-fast), transform var(--transition-fast), opacity var(--transition-fast);
+  animation: thumbTabIn 180ms ease-out;
+}
+
+/* It comes in from the edge it is cut into. It is fixed in place, so nothing on the page moves for it. */
+@keyframes thumbTabIn {
+  from {
+    opacity: 0;
+    transform: translateX(40%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.thumb-tab-line {
+  display: block;
+  padding-right: 0.35rem;
+  /* The gold is foil pressed into the black: a touch of its own glow */
+  text-shadow: 0 0 1px rgba(201, 168, 109, 0.45);
+}
+
+.thumb-tab:hover:not(:disabled) {
+  color: #e6cb94;
+  -webkit-text-fill-color: #e6cb94;
+}
+
+.thumb-tab:active:not(:disabled) {
+  transform: translateX(2px);
+}
+
+.thumb-tab:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* Keyboard focus: the app's usual ring, drawn round the tab's own shape */
+.thumb-tab:focus-visible {
+  outline: var(--border-width-thick) solid var(--color-border-focus);
+  outline-offset: 3px;
+  border-radius: var(--thumb-tab-width) 0 0 var(--thumb-tab-width) / 50% 0 0 50%;
+}

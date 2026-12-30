@@ -20,7 +20,8 @@ import {
   completeGame,
 } from './api';
 import { loadSettings, getGuestBand, DEFAULT_SETTINGS } from './settings';
-import { deviceMissedSenseIds } from './lexicon';
+import { deviceMissedSenseIds, deviceWordStatuses } from './lexicon';
+import { recallStart } from './startMemory';
 import type { PreloadedWord } from '../types/index';
 
 /** What the player chose for a new game, where the mode has choices (a sprint). */
@@ -135,7 +136,8 @@ export async function openGame(mode: string, userId?: number, options: GameOptio
       // An account's missed words are on the server; a guest's are on this device
       ? await startGame('review', userId ? {} : { senseIds: deviceMissedSenseIds() })
     : mode === 'pack'
-      ? await startGame('pack', { packKey: options.packKey })
+      // A run brings the words not met first. An account's lexicon is on the server; a guest's is on this device.
+      ? await startGame('pack', { packKey: options.packKey, ...(userId ? {} : guestPackProgress(options.packKey)) })
       : await startGame(mode, {
         difficulty: options.difficulty ?? settings.defaultDifficulty,
         durationSeconds: options.durationSeconds,
@@ -161,6 +163,18 @@ export async function openGame(mode: string, userId?: number, options: GameOptio
     deadline: localDeadline(started.endsAt, started.serverNow),
     strikeLimit: 3,
   };
+}
+
+/**
+ * What a guest's device knows of a pack's words, to send with a run of it:
+ * the ones its lexicon has as known and as missed. The pack's words are the
+ * ones the start screen was last given; without them the whole lexicon is
+ * sent, and the server keeps what belongs to the pack.
+ */
+function guestPackProgress(packKey?: string): { knownSenseIds: number[]; missedSenseIds: number[] } {
+  const pack = recallStart(undefined).packs.find(candidate => candidate.key === packKey);
+  const { known, missed } = deviceWordStatuses(pack?.senseIds);
+  return { knownSenseIds: known, missedSenseIds: missed };
 }
 
 interface Prepared {

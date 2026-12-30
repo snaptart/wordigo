@@ -11,9 +11,16 @@
  *   1  the first bank
  *   2  bands from how common a word is (rarity.ts); look-alike wrong answers
  *      in bands 4 and 5 (lookalikes.ts). The same words are asked.
+ *   3  retired words (retiredWords.ts): slurs, dated racial terms and dated
+ *      disability terms are no longer asked, in any question type, and are
+ *      never the word or the meaning behind a wrong answer. The "offensive"
+ *      check also catches "an offensive and insulting term". Every other
+ *      word is asked as before.
  */
 
-export const CURATION_RULES_VERSION = 2;
+import { RETIRED_REJECTION, isRetired, retiredMeaning } from './retiredWords';
+
+export const CURATION_RULES_VERSION = 3;
 
 export const MIN_HEADWORD_LENGTH = 3;
 export const MAX_HEADWORD_LENGTH = 15;
@@ -23,6 +30,8 @@ export const MAX_DEFINITION_LENGTH = 160;
 /** What the rules need to know about a sense to judge it as a question. */
 export interface HeadwordCandidate {
   lemma: string;
+  /** Part of speech of the meaning (n, v, a, s, r). Needed to tell a retired meaning from the word's others. */
+  pos?: string;
   /** WordNet records a capitalised form (proper nouns, abbreviations) */
   isCased: boolean;
   /** 1 = the word's main sense for its part of speech */
@@ -101,9 +110,12 @@ export function definitionGivesAwayWord(lemma: string, definition: string): bool
   return false;
 }
 
+// "offensive term for...", "(ethnic slur)...", and also "an offensive and insulting term for...".
+// Deliberately not "a disparaging term" or "insulting terms of address": the dictionary uses those of
+// ordinary words too (riffraff, runt, shrimp), and of obscenities, which are a separate decision.
 const OFFENSIVE_MARKER = new RegExp(
   '\\((?:[^)]*\\b(?:offensive|vulgar|obscene|slur|derogatory|disparaging|taboo)\\b[^)]*)\\)'
-  + '|\\b(?:ethnic slur|offensive (?:name|term|word)s?|vulgar (?:term|slang|word)s?|obscene (?:term|word)s?'
+  + '|\\b(?:ethnic slur|offensive (?:and insulting )?(?:name|term|word)s?|vulgar (?:term|slang|word)s?|obscene (?:term|word)s?'
   + '|derogatory (?:term|name|word)s?|terms? of (?:abuse|contempt|disparagement))\\b',
   'i'
 );
@@ -146,6 +158,8 @@ export function headwordRejection(candidate: HeadwordCandidate): string | null {
   if (candidate.senseNumber !== 1) return 'not the main sense of the word';
   if (!candidate.band || candidate.band < 1 || candidate.band > 5) return 'no difficulty band';
   if (definition.length < MIN_DEFINITION_LENGTH || definition.length > MAX_DEFINITION_LENGTH) return 'definition too short or too long';
+  // Checked after the rules above, so the count reported for it is of words that would otherwise have been asked
+  if (isRetired({ lemma, pos: candidate.pos, definition })) return RETIRED_REJECTION;
   if (isOffensiveDefinition(definition)) return 'offensive or vulgar';
   if (TAXONOMIC_MARKER.test(definition)) return 'taxonomic entry';
   if (ABBREVIATION_MARKER.test(definition)) return 'abbreviation';
@@ -171,6 +185,15 @@ export function isUsableDistractorDefinition(definition: string): boolean {
     && !TAXONOMIC_MARKER.test(definition);
 }
 
+/**
+ * Can this word, in this meaning, be shown as the word behind a wrong answer
+ * (or as an option that is a word)? Not if it is retired: after an answer the
+ * game shows which word each wrong definition belonged to.
+ */
+export function isUsableDistractorSense(sense: { lemma: string; cased?: string | null }, synset: { pos: string; definition: string }): boolean {
+  return !isRetired({ lemma: sense.lemma, cased: sense.cased, pos: synset.pos, definition: synset.definition });
+}
+
 /** Adjectives come as heads ('a') and satellites ('s'); to a player they are one part of speech. */
 export function normalizePos(pos: string): string {
   return pos === 's' ? 'a' : pos;
@@ -192,6 +215,7 @@ export interface DistractorCheck {
 export function distractorRejection(check: DistractorCheck): string | null {
   if (normalizePos(check.candidatePos) !== normalizePos(check.targetPos)) return 'different part of speech';
   if (!isUsableDistractorDefinition(check.candidateDefinition)) return 'definition not usable';
+  if (retiredMeaning(check.candidatePos, check.candidateDefinition)) return 'retired meaning';
   if (check.candidateDefinition.trim().toLowerCase() === check.targetDefinition.trim().toLowerCase()) return 'same as the right answer';
   if (definitionGivesAwayWord(check.targetLemma, check.candidateDefinition)) return 'mentions the word being asked';
   return null;

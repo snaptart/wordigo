@@ -13,6 +13,7 @@ interface MenuProps {
 const MENU_ITEMS: Array<{ label: string; path: string; needsAccount?: boolean; needsPayments?: boolean }> = [
   // The start screen: the way back to it from any page
   { label: 'home', path: '/' },
+  { label: 'themed runs', path: '/themes' },
   { label: 'pro·file', path: '/profile', needsAccount: true },
   { label: 'lex·i·con', path: '/lexicon' },
   { label: 'prog·ress', path: '/progress' },
