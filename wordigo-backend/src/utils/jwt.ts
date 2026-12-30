@@ -4,6 +4,7 @@
  * Handles token generation and verification
  */
 
+import { randomBytes } from 'crypto';
 import jwt, { SignOptions } from 'jsonwebtoken';
 import { JWTPayload } from '../types';
 
@@ -49,7 +50,13 @@ export function generateAccessToken(userId: number, email: string, username: str
 }
 
 /**
- * Generate refresh token (long-lived)
+ * Generate refresh token (long-lived).
+ *
+ * Each one carries a random id, so no two are ever the same text. Without it,
+ * two made for one account within the same second were identical (a token's
+ * times are in whole seconds), and the second could not be stored: the table
+ * keeps each token once. That turned a log-in straight after registering, or
+ * two log-ins at once, into a 401.
  */
 export function generateRefreshToken(userId: number, email: string, username: string, rememberMe: boolean = false): string {
   const payload: JWTPayload = {
@@ -64,7 +71,8 @@ export function generateRefreshToken(userId: number, email: string, username: st
   return jwt.sign(payload, getJwtSecret(), {
     expiresIn: expiry as string,
     issuer: 'wordigo-api',
-    audience: 'wordigo-app'
+    audience: 'wordigo-app',
+    jwtid: randomBytes(12).toString('base64url')
   } as SignOptions);
 }
 
